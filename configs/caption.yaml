@@ -1,0 +1,51 @@
+experiment: caption_attn_lstm_resnet50
+seed: 42
+
+data:
+  cache_dir: null                 # Hugging Face cache (null = default HF_HOME)
+  processed_dir: data/processed   # reuses splits.json from prepare-data when it matches
+  val_fraction: 0.15
+  image_size: 224                 # 224 -> 7x7 = 49 attention regions
+  batch_size: 64
+  num_workers: 2
+  cache_features: true            # run the frozen encoder once, train on stored features
+  feature_cache_dir: data/processed/caption_feats
+  captions_per_image: 10          # (image, caption) pairs per image per epoch
+  max_caption_len: 30             # words; longer captions are truncated
+  min_word_freq: 3                # rarer words map to <unk>
+
+model:
+  encoder:                        # frozen during captioning
+    name: resnet50
+    pretrained: true
+    backbone_checkpoint: null     # e.g. checkpoints/cls_transfer_resnet50/backbone_best.pt
+  decoder:
+    embed_size: 256
+    hidden_size: 512
+    attention_dim: 512
+    dropout: 0.5
+
+decode:                           # inference settings (src/decoding.py)
+  method: beam                    # greedy | beam
+  beam_width: 3
+  max_len: 30
+  length_penalty: 0.7
+
+train:
+  epochs: 20
+  optimizer: adamw
+  lr: 0.0004
+  weight_decay: 0.0
+  attention_reg: 1.0              # doubly stochastic attention penalty
+  scheduler: cosine
+  warmup_epochs: 1
+  amp: true
+  grad_clip: 5.0
+  early_stopping_patience: 5      # on val_ce
+  checkpoint_dir: checkpoints/caption_attn_lstm_resnet50
+  resume: false
+
+tracking:
+  backend: mlflow
+  project: pixels-to-language
+  tracking_uri: null

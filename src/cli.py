@@ -1,6 +1,7 @@
 """
     python -m src.cli prepare-data
     python -m src.cli train   --task classification --config configs/cls_scratch.yaml [--set train.lr=0.0003 ...]
+    python -m src.cli train   --task caption --config configs/caption.yaml [--set model.decoder.hidden_size=1024 ...]
     python -m src.cli eval    --task classification --checkpoint checkpoints/X/best.pt [--split test]
     python -m src.cli predict --task classification --checkpoint checkpoints/X/best.pt --image bird.jpg [--cam out.png]
     python -m src.cli gradcam --task classification --checkpoint checkpoints/X/best.pt [--n 8]
@@ -80,6 +81,15 @@ def train_cls(args) -> None:
     from src.training.cls_trainer import run_classification
 
     result = run_classification(load_config(args.config, args.set))
+    print({k: v for k, v in result.items() if k != "history"})
+
+
+@handler("train", "caption")
+def train_caption(args) -> None:
+    from src.config import load_config
+    from src.training.caption_trainer import run_captioning
+
+    result = run_captioning(load_config(args.config, args.set))
     print({k: v for k, v in result.items() if k != "history"})
 
 
