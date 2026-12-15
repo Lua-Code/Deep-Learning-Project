@@ -17,7 +17,9 @@ IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 SPECIAL_TOKENS = frozenset({"<pad>", "<sos>", "<eos>", "<unk>"})
 
 
-def prepare_image(image: np.ndarray | torch.Tensor, denormalize: bool = False) -> np.ndarray:
+def prepare_image(
+    image: np.ndarray | torch.Tensor, denormalize: bool = False
+) -> np.ndarray:
     """Convert CHW tensor or HWC array into float32 HWC image in [0, 1]."""
     if isinstance(image, torch.Tensor):
         arr = image.detach().cpu().float().numpy()
@@ -43,7 +45,11 @@ def reshape_attention(
     attn: np.ndarray | torch.Tensor, grid: tuple[int, int] | None = None
 ) -> np.ndarray:
     """Normalize attention weights to shape (T, H_feat, W_feat)."""
-    arr = attn.detach().cpu().float().numpy() if isinstance(attn, torch.Tensor) else np.asarray(attn, dtype=np.float32)
+    arr = (
+        attn.detach().cpu().float().numpy()
+        if isinstance(attn, torch.Tensor)
+        else np.asarray(attn, dtype=np.float32)
+    )
     if arr.ndim == 3:
         return arr
     if arr.ndim == 2:
@@ -51,25 +57,35 @@ def reshape_attention(
         if grid is not None:
             h, w = grid
             if h * w != spatial:
-                raise ValueError(f"grid {grid} does not match flattened attention of length {spatial}")
+                raise ValueError(
+                    f"grid {grid} does not match flattened attention of length {spatial}"
+                )
             return arr.reshape(steps, h, w)
         side = math.isqrt(spatial)
         if side * side != spatial:
-            raise ValueError(f"Flattened attention of length {spatial} is not square; pass grid=(H, W)")
+            raise ValueError(
+                f"Flattened attention of length {spatial} is not square; pass grid=(H, W)"
+            )
         return arr.reshape(steps, side, side)
-    raise ValueError(f"Expected 2D (T, H*W) or 3D (T, H, W) attention, got shape {arr.shape}")
+    raise ValueError(
+        f"Expected 2D (T, H*W) or 3D (T, H, W) attention, got shape {arr.shape}"
+    )
 
 
 def upsample_attention(attn_hw: np.ndarray, target_size: tuple[int, int]) -> np.ndarray:
     """Bilinearly upsample a single (H_feat, W_feat) map to (H_img, W_img) in [0, 1]."""
     tensor = torch.from_numpy(attn_hw).float()[None, None, :, :]
-    up = F.interpolate(tensor, size=target_size, mode="bilinear", align_corners=False)[0, 0].numpy()
+    up = F.interpolate(tensor, size=target_size, mode="bilinear", align_corners=False)[
+        0, 0
+    ].numpy()
     up = up - up.min()
     peak = up.max()
     return up / peak if peak > 1e-8 else up
 
 
-def overlay_attention(img_hwc: np.ndarray, attn_map: np.ndarray, alpha: float = 0.5, cmap: str = "jet") -> np.ndarray:
+def overlay_attention(
+    img_hwc: np.ndarray, attn_map: np.ndarray, alpha: float = 0.5, cmap: str = "jet"
+) -> np.ndarray:
     """Blend an upsampled [0, 1] attention heatmap over an RGB [0, 1] image."""
     heat = plt.get_cmap(cmap)(attn_map)[..., :3]
     return np.clip((1.0 - alpha) * img_hwc + alpha * heat, 0.0, 1.0)
@@ -102,7 +118,9 @@ def visualize_caption_attention(
     ncols = min(max_cols, total_panels)
     nrows = math.ceil(total_panels / ncols)
 
-    fig, axes = plt.subplots(nrows, ncols, figsize=(2.6 * ncols, 2.8 * nrows), squeeze=False)
+    fig, axes = plt.subplots(
+        nrows, ncols, figsize=(2.6 * ncols, 2.8 * nrows), squeeze=False
+    )
     flat_axes = axes.ravel()
 
     flat_axes[0].imshow(img)
@@ -150,6 +168,8 @@ if __name__ == "__main__":
 
     # non-square grid + special token is skipped
     rect = rng.dirichlet(np.ones(6 * 8), size=len(dummy_words) + 1).astype(np.float32)
-    fig = visualize_caption_attention(dummy_img, dummy_words + ["<eos>"], rect, grid=(6, 8))
+    fig = visualize_caption_attention(
+        dummy_img, dummy_words + ["<eos>"], rect, grid=(6, 8)
+    )
     assert len([ax for ax in fig.axes if ax.get_title()]) == len(dummy_words) + 1
     print("ok")

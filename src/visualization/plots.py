@@ -1,8 +1,11 @@
 from __future__ import annotations
+
 from collections import Counter
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Callable, Optional, Sequence
+
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
@@ -12,7 +15,7 @@ import torch
 from src.data.transforms import denormalize
 
 
-def _finish(fig, save_path: Optional[str], show: bool) -> None:    
+def _finish(fig, save_path: str | None, show: bool) -> None:
     fig.tight_layout()
     if save_path:
         Path(save_path).parent.mkdir(parents=True, exist_ok=True)
@@ -22,22 +25,35 @@ def _finish(fig, save_path: Optional[str], show: bool) -> None:
     plt.close(fig)
 
 
-def plot_class_distribution(class_df: pd.DataFrame,save_path: Optional[str] = None, show: bool = False) -> None:
-    
+def plot_class_distribution(
+    class_df: pd.DataFrame, save_path: str | None = None, show: bool = False
+) -> None:
+
     order = class_df.sort_values("train_total", ascending=False).reset_index(drop=True)
     fig, (a, b) = plt.subplots(1, 2, figsize=(12, 4))
     a.bar(range(len(order)), order["train_total"], width=1.0, label="train (incl. val)")
     a.plot(range(len(order)), order["test"], color="C1", lw=1.2, label="test")
-    a.set(xlabel="class (sorted by train count)", ylabel="images",
-          title="Images per class")
+    a.set(
+        xlabel="class (sorted by train count)",
+        ylabel="images",
+        title="Images per class",
+    )
     a.legend()
     b.hist(class_df["train_total"], bins=15, color="C0", edgecolor="white")
-    b.set(xlabel="train images in class", ylabel="number of classes",
-          title="Distribution of class sizes")
+    b.set(
+        xlabel="train images in class",
+        ylabel="number of classes",
+        title="Distribution of class sizes",
+    )
     _finish(fig, save_path, show)
 
 
-def plot_image_sizes(scans: pd.DataFrame,save_path: Optional[str] = None,show: bool = False, target: int = 224) -> None:   
+def plot_image_sizes(
+    scans: pd.DataFrame,
+    save_path: str | None = None,
+    show: bool = False,
+    target: int = 224,
+) -> None:
     ok = scans[~scans["corrupt"].astype(bool)]
     fig, (a, b) = plt.subplots(1, 2, figsize=(11, 4))
     a.scatter(ok["width"], ok["height"], s=6, alpha=0.2)
@@ -50,20 +66,26 @@ def plot_image_sizes(scans: pd.DataFrame,save_path: Optional[str] = None,show: b
     _finish(fig, save_path, show)
 
 
-def plot_caption_lengths(lengths: np.ndarray,save_path: Optional[str] = None,show: bool = False) -> None:
+def plot_caption_lengths(
+    lengths: np.ndarray, save_path: str | None = None, show: bool = False
+) -> None:
     fig, ax = plt.subplots(figsize=(7, 4))
-    ax.hist(lengths, bins=np.arange(lengths.min(), lengths.max() + 2) - 0.5,
-            edgecolor="white")
+    ax.hist(
+        lengths,
+        bins=np.arange(lengths.min(), lengths.max() + 2) - 0.5,
+        edgecolor="white",
+    )
     for q, color in ((50, "g"), (95, "orange"), (99, "r")):
         v = np.percentile(lengths, q)
         ax.axvline(v, color=color, ls="--", label=f"p{q} = {v:.0f}")
-    ax.set(xlabel="words per caption", ylabel="captions",
-           title="Caption length")
+    ax.set(xlabel="words per caption", ylabel="captions", title="Caption length")
     ax.legend()
     _finish(fig, save_path, show)
 
 
-def plot_top_words(counts: Counter, n: int = 25,save_path: Optional[str] = None, show: bool = False) -> None:
+def plot_top_words(
+    counts: Counter, n: int = 25, save_path: str | None = None, show: bool = False
+) -> None:
     words, freq = zip(*counts.most_common(n))
     fig, ax = plt.subplots(figsize=(6, 0.28 * n + 1))
     ax.barh(range(n), freq[::-1])
@@ -73,12 +95,19 @@ def plot_top_words(counts: Counter, n: int = 25,save_path: Optional[str] = None,
     _finish(fig, save_path, show)
 
 
-def _to_hwc(x: torch.Tensor) -> np.ndarray:   
+def _to_hwc(x: torch.Tensor) -> np.ndarray:
     return denormalize(x).permute(1, 2, 0).cpu().numpy()
 
 
-def show_samples(dataset, class_names: Sequence[str], n: int = 12, cols: int = 4,seed: int = 0, save_path: Optional[str] = None,
-                 show: bool = False) -> None:
+def show_samples(
+    dataset,
+    class_names: Sequence[str],
+    n: int = 12,
+    cols: int = 4,
+    seed: int = 0,
+    save_path: str | None = None,
+    show: bool = False,
+) -> None:
     rng = np.random.default_rng(seed)
     picks = rng.choice(len(dataset), size=min(n, len(dataset)), replace=False)
     rows = int(np.ceil(len(picks) / cols))
@@ -92,13 +121,22 @@ def show_samples(dataset, class_names: Sequence[str], n: int = 12, cols: int = 4
     _finish(fig, save_path, show)
 
 
-def show_augmentations(dataset, transform: Callable, n_images: int = 4,n_aug: int = 5, seed: int = 0,save_path: Optional[str] = None,
-                       show: bool = False) -> None:
+def show_augmentations(
+    dataset,
+    transform: Callable,
+    n_images: int = 4,
+    n_aug: int = 5,
+    seed: int = 0,
+    save_path: str | None = None,
+    show: bool = False,
+) -> None:
     assert dataset.transform is None, "pass a dataset built with transform=None"
     rng = np.random.default_rng(seed)
     torch.manual_seed(seed)
     picks = rng.choice(len(dataset), size=n_images, replace=False)
-    fig, axes = plt.subplots(n_images, n_aug + 1,figsize=(2.6 * (n_aug + 1), 2.6 * n_images))
+    fig, axes = plt.subplots(
+        n_images, n_aug + 1, figsize=(2.6 * (n_aug + 1), 2.6 * n_images)
+    )
     axes = np.atleast_2d(axes)
     for r, i in enumerate(picks):
         pil = dataset[int(i)]["image"]
@@ -111,7 +149,10 @@ def show_augmentations(dataset, transform: Callable, n_images: int = 4,n_aug: in
         ax.axis("off")
     _finish(fig, save_path, show)
 
-def plot_training_curves(histories: dict, save_path: Optional[str] = None,show: bool = False) -> None:
+
+def plot_training_curves(
+    histories: dict, save_path: str | None = None, show: bool = False
+) -> None:
     fig, (a, b) = plt.subplots(1, 2, figsize=(12, 4))
     for i, (name, h) in enumerate(histories.items()):
         c, ep = f"C{i}", [r["epoch"] for r in h]
@@ -126,7 +167,9 @@ def plot_training_curves(histories: dict, save_path: Optional[str] = None,show: 
     _finish(fig, save_path, show)
 
 
-def plot_tuning_comparison(results_by_method: dict, save_path: Optional[str] = None,show: bool = False) -> None:
+def plot_tuning_comparison(
+    results_by_method: dict, save_path: str | None = None, show: bool = False
+) -> None:
     fig, (a, b) = plt.subplots(1, 2, figsize=(11, 4))
     for m, res in results_by_method.items():
         scores = np.nan_to_num([r["score"] for r in res], nan=0.0)
@@ -135,10 +178,13 @@ def plot_tuning_comparison(results_by_method: dict, save_path: Optional[str] = N
         a.plot(range(1, len(res) + 1), best, marker="o", label=m)
         b.plot(mins, best, marker="o", label=m)
     a.set(xlabel="trial", ylabel="best val accuracy so far", title="Per trial")
-    b.set(xlabel="minutes", ylabel="best val accuracy so far", title="Per wall-clock time")
+    b.set(
+        xlabel="minutes", ylabel="best val accuracy so far", title="Per wall-clock time"
+    )
     a.legend()
     b.legend()
     _finish(fig, save_path, show)
+
 
 if __name__ == "__main__":
     # python -m src.visualization.plots
@@ -158,18 +204,21 @@ if __name__ == "__main__":
 
     data = load_cub(a.cache_dir)
     plot_class_distribution(class_distribution(data), out / "class_distribution.png")
-    plot_image_sizes(pd.read_csv(Path(a.eda_dir) / "image_scan.csv"),
-                     out / "image_sizes.png")
+    plot_image_sizes(
+        pd.read_csv(Path(a.eda_dir) / "image_scan.csv"), out / "image_sizes.png"
+    )
 
     clean = extract_captions(data.train_hf, clean=True)
     lengths = np.array([len(c.split()) for caps in clean for c in caps])
     plot_caption_lengths(lengths, out / "caption_lengths.png")
     plot_top_words(count_words(clean), 25, out / "top_words.png")
 
-    ds_eval = CUBDataset(data.train_hf, data.train_labels, data.train_idx,
-                         build_eval_transform())
+    ds_eval = CUBDataset(
+        data.train_hf, data.train_labels, data.train_idx, build_eval_transform()
+    )
     show_samples(ds_eval, data.class_names, 12, save_path=out / "samples.png")
     ds_raw = CUBDataset(data.train_hf, data.train_labels, data.train_idx, None)
-    show_augmentations(ds_raw, build_train_transform(),
-                       save_path=out / "augmentations.png")
+    show_augmentations(
+        ds_raw, build_train_transform(), save_path=out / "augmentations.png"
+    )
     print(f"Figures saved to {out}/")

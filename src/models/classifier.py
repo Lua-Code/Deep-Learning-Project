@@ -1,9 +1,9 @@
 from __future__ import annotations
+
 import torch
 from torch import nn
 
 from src.models.encoders.base import BaseEncoder
-from src.models.encoders.registry import build_encoder_from_cfg
 from src.models.encoders.registry import build_encoder, build_encoder_from_cfg
 
 
@@ -16,7 +16,7 @@ class Classifier(nn.Module):
         self.fc = nn.Linear(encoder.feature_dim, num_classes)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        f = self.encoder(x)[-1]                   
+        f = self.encoder(x)[-1]
         return self.fc(self.drop(self.pool(f).flatten(1)))
 
 
@@ -25,7 +25,10 @@ def build_classifier(model_cfg, num_classes: int) -> Classifier:
     encoder = build_encoder_from_cfg(model_cfg.encoder)
     return Classifier(encoder, num_classes, float(model_cfg.head.dropout))
 
-def load_classifier(cfg, checkpoint, num_classes: int, device: str = "cpu") -> Classifier:
+
+def load_classifier(
+    cfg, checkpoint, num_classes: int, device: str = "cpu"
+) -> Classifier:
     encoder = build_encoder(cfg.model.encoder.name, pretrained=False)
     model = Classifier(encoder, num_classes, float(cfg.model.head.dropout))
     state = torch.load(checkpoint, map_location=device, weights_only=False)
@@ -36,6 +39,7 @@ def load_classifier(cfg, checkpoint, num_classes: int, device: str = "cpu") -> C
 if __name__ == "__main__":
     # python -m src.models.classifier
     from src.models.encoders.registry import build_encoder
+
     m = Classifier(build_encoder("scratch_resnet"), num_classes=200)
     out = m(torch.randn(2, 3, 224, 224))
     assert out.shape == (2, 200)

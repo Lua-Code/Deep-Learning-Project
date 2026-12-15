@@ -1,14 +1,18 @@
 from __future__ import annotations
+
 import logging
 from abc import ABC, abstractmethod
-from typing import Any, Mapping, Optional
+from collections.abc import Mapping
+from typing import Any
 
 
-def get_logger(name: str = "p2l", level: int = logging.INFO) -> logging.Logger:   
+def get_logger(name: str = "p2l", level: int = logging.INFO) -> logging.Logger:
     logger = logging.getLogger(name)
     if not logger.handlers:
         h = logging.StreamHandler()
-        h.setFormatter(logging.Formatter("%(asctime)s | %(levelname)s | %(message)s","%H:%M:%S"))
+        h.setFormatter(
+            logging.Formatter("%(asctime)s | %(levelname)s | %(message)s", "%H:%M:%S")
+        )
         logger.addHandler(h)
         logger.setLevel(level)
         logger.propagate = False
@@ -46,16 +50,24 @@ class Tracker(ABC):
         self.finish()
 
 
-class NullTracker(Tracker):    
-    def log_params(self, params): pass
-    def log_metrics(self, metrics, step): pass
-    def log_artifact(self, path): pass
-    def finish(self): pass
+class NullTracker(Tracker):
+    def log_params(self, params):
+        pass
+
+    def log_metrics(self, metrics, step):
+        pass
+
+    def log_artifact(self, path):
+        pass
+
+    def finish(self):
+        pass
 
 
-class MLflowTracker(Tracker):    
-    def __init__(self, project: str, run_name: str, tracking_uri: Optional[str] = None):
+class MLflowTracker(Tracker):
+    def __init__(self, project: str, run_name: str, tracking_uri: str | None = None):
         import mlflow
+
         self.mlflow = mlflow
         if tracking_uri:
             mlflow.set_tracking_uri(tracking_uri)
@@ -75,9 +87,10 @@ class MLflowTracker(Tracker):
         self.mlflow.end_run()
 
 
-class WandbTracker(Tracker):    
-    def __init__(self, project: str, run_name: str, params: Optional[Mapping] = None):
+class WandbTracker(Tracker):
+    def __init__(self, project: str, run_name: str, params: Mapping | None = None):
         import wandb
+
         self.wandb = wandb
         wandb.init(project=project, name=run_name, config=dict(params or {}))
 
@@ -94,8 +107,13 @@ class WandbTracker(Tracker):
         self.wandb.finish()
 
 
-def make_tracker(backend: str, project: str, run_name: str,params: Optional[Mapping[str, Any]] = None,
-                 tracking_uri: Optional[str] = None) -> Tracker:
+def make_tracker(
+    backend: str,
+    project: str,
+    run_name: str,
+    params: Mapping[str, Any] | None = None,
+    tracking_uri: str | None = None,
+) -> Tracker:
     flat = flatten(params or {})
     backend = (backend or "none").lower()
     if backend == "mlflow":
@@ -105,13 +123,15 @@ def make_tracker(backend: str, project: str, run_name: str,params: Optional[Mapp
     elif backend == "none":
         t = NullTracker()
     else:
-        raise ValueError(f"unknown tracking backend '{backend}' (mlflow | wandb | none)")
+        raise ValueError(
+            f"unknown tracking backend '{backend}' (mlflow | wandb | none)"
+        )
     t.log_params(flat)
     return t
 
 
 if __name__ == "__main__":
-    #python -m src.utils.logging
+    # python -m src.utils.logging
     with make_tracker("none", "demo", "run0", {"train": {"lr": 0.1}}) as t:
         t.log_metrics({"val_acc": 0.5}, step=1)
     get_logger().info("ok")

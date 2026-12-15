@@ -1,5 +1,7 @@
 from __future__ import annotations
-from typing import Callable
+
+from collections.abc import Callable
+
 from src.models.encoders.base import BaseEncoder
 from src.models.encoders.pretrained import PretrainedEncoder
 from src.models.encoders.scratch_cnn import ScratchResNet
@@ -13,19 +15,22 @@ def register(name: str):
             raise KeyError(f"encoder '{name}' already registered")
         _REGISTRY[name] = fn
         return fn
+
     return deco
 
 
 @register("scratch_resnet")
 def _scratch(**kwargs) -> BaseEncoder:
-    
+
     return ScratchResNet(**kwargs)
 
 
-def build_encoder(name: str, pretrained: bool = False, **kwargs) -> BaseEncoder:    
+def build_encoder(name: str, pretrained: bool = False, **kwargs) -> BaseEncoder:
     if name in _REGISTRY:
         if pretrained:
-            raise ValueError(f"'{name}' is a from-scratch encoder; set pretrained: false")
+            raise ValueError(
+                f"'{name}' is a from-scratch encoder; set pretrained: false"
+            )
         return _REGISTRY[name](**kwargs)
     return PretrainedEncoder(name, pretrained=pretrained, **kwargs)
 
@@ -40,8 +45,9 @@ def available_encoders() -> list[str]:
 
 if __name__ == "__main__":
     # python -m src.models.encoders.registry
-    
+
     import torch
+
     from src.models.encoders.base import count_parameters
 
     x = torch.randn(2, 3, 224, 224)
@@ -50,11 +56,16 @@ if __name__ == "__main__":
         feats = enc(x)
         assert [f.shape[-1] for f in feats] == [56, 28, 14, 7], name
         assert [f.shape[1] for f in feats] == enc.out_channels, name
-        print(f"{name:16s} channels={enc.out_channels} "f"params={count_parameters(enc) / 1e6:.1f}M")
+        print(
+            f"{name:16s} channels={enc.out_channels} "
+            f"params={count_parameters(enc) / 1e6:.1f}M"
+        )
 
     enc = build_encoder("scratch_resnet")
-    enc.freeze(); enc.train()
+    enc.freeze()
+    enc.train()
     assert not any(p.requires_grad for p in enc.parameters()) and not enc.training
-    enc.unfreeze(); enc.train()
+    enc.unfreeze()
+    enc.train()
     assert all(p.requires_grad for p in enc.parameters()) and enc.training
     print("ok")
