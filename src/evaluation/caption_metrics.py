@@ -6,9 +6,10 @@ so the scores do not depend on whether the decoder strips <eos>/<pad>.
 Corpus BLEU is unsmoothed, to match published numbers; smoothing (method1) is used
 only for per-image sentence scores, where zero n-gram counts are common.
 """
+
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 from nltk.translate.bleu_score import SmoothingFunction, corpus_bleu, sentence_bleu
 
@@ -78,7 +79,9 @@ def compute_rouge_l(
     """Average per-image max ROUGE-L F1 across each image's reference captions."""
     if not hyps:
         return 0.0
-    scores = [max(_rouge_l_f1(hyp, r) for r in img_refs) for hyp, img_refs in zip(hyps, refs)]
+    scores = [
+        max(_rouge_l_f1(hyp, r) for r in img_refs) for hyp, img_refs in zip(hyps, refs)
+    ]
     return float(sum(scores) / len(scores))
 
 
@@ -98,7 +101,10 @@ def compute_caption_metrics(
     hyps, refs = _normalize_inputs(predictions, references)
     if not hyps:
         return {name: 0.0 for name in (*_BLEU_WEIGHTS, "rouge_l")}
-    out = {name: float(corpus_bleu(refs, hyps, weights=w)) for name, w in _BLEU_WEIGHTS.items()}
+    out = {
+        name: float(corpus_bleu(refs, hyps, weights=w))
+        for name, w in _BLEU_WEIGHTS.items()
+    }
     out["rouge_l"] = compute_rouge_l(hyps, refs)
     return out
 
@@ -111,8 +117,16 @@ def sentence_scores(
     (hyp,), (refs,) = _normalize_inputs([prediction], [references])
     smooth = SmoothingFunction().method1
     return {
-        "bleu1": float(sentence_bleu(refs, hyp, weights=_BLEU_WEIGHTS["bleu1"], smoothing_function=smooth)),
-        "bleu4": float(sentence_bleu(refs, hyp, weights=_BLEU_WEIGHTS["bleu4"], smoothing_function=smooth)),
+        "bleu1": float(
+            sentence_bleu(
+                refs, hyp, weights=_BLEU_WEIGHTS["bleu1"], smoothing_function=smooth
+            )
+        ),
+        "bleu4": float(
+            sentence_bleu(
+                refs, hyp, weights=_BLEU_WEIGHTS["bleu4"], smoothing_function=smooth
+            )
+        ),
         "rouge_l": compute_rouge_l([hyp], [refs]),
     }
 

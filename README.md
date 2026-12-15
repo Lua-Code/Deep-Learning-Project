@@ -216,6 +216,7 @@ If PowerShell blocks the activation script, run once:
 
 ```python
 from google.colab import drive
+
 drive.mount("/content/drive")
 ```
 

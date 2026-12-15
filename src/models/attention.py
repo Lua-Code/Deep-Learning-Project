@@ -9,8 +9,9 @@ as used in Show, Attend and Tell (Xu et al., 2015).
 The feature projection W_f f does not depend on the decoder state, so it is
 computed once per image (`project`) and reused at every decoding step.
 """
+
 from __future__ import annotations
-from typing import Optional
+
 import torch
 from torch import nn
 
@@ -26,9 +27,13 @@ class AdditiveAttention(nn.Module):
         """(B, N, E) -> (B, N, A). Cache this once per image."""
         return self.feat_proj(feats)
 
-    def forward(self, feats: torch.Tensor, hidden: torch.Tensor,
-                feats_proj: Optional[torch.Tensor] = None,
-                mask: Optional[torch.Tensor] = None) -> tuple[torch.Tensor, torch.Tensor]:
+    def forward(
+        self,
+        feats: torch.Tensor,
+        hidden: torch.Tensor,
+        feats_proj: torch.Tensor | None = None,
+        mask: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """
         feats:      (B, N, E) spatial features
         hidden:     (B, H) decoder hidden state
@@ -38,7 +43,9 @@ class AdditiveAttention(nn.Module):
         """
         if feats_proj is None:
             feats_proj = self.project(feats)
-        e = self.score(torch.tanh(feats_proj + self.hidden_proj(hidden).unsqueeze(1))).squeeze(2)
+        e = self.score(
+            torch.tanh(feats_proj + self.hidden_proj(hidden).unsqueeze(1))
+        ).squeeze(2)
         if mask is not None:
             e = e.masked_fill(~mask, torch.finfo(e.dtype).min)
         alpha = e.float().softmax(dim=1).to(feats.dtype)

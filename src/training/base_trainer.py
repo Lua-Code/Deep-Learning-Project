@@ -1,11 +1,12 @@
 from __future__ import annotations
+
 import json
 import math
 import time
 from abc import ABC, abstractmethod
 from collections import defaultdict
 from pathlib import Path
-from typing import Optional
+
 import torch
 from torch import nn
 from torch.utils.data import DataLoader
@@ -19,17 +20,26 @@ from src.utils.logging import NullTracker, Tracker, get_logger
 def _make_scaler(enabled: bool):
     if hasattr(torch.amp, "GradScaler"):
         return torch.amp.GradScaler("cuda", enabled=enabled)
-    return torch.cuda.amp.GradScaler(enabled=enabled)     
+    return torch.cuda.amp.GradScaler(enabled=enabled)
 
 
 class BaseTrainer(ABC):
     monitor: str = "val_loss"
-    mode: str = "min"                
+    mode: str = "min"
 
-    def __init__(self, cfg: Config, model: nn.Module, train_loader: DataLoader,val_loader: DataLoader, 
-                tracker: Optional[Tracker] = None,device: Optional[str] = None):
+    def __init__(
+        self,
+        cfg: Config,
+        model: nn.Module,
+        train_loader: DataLoader,
+        val_loader: DataLoader,
+        tracker: Tracker | None = None,
+        device: str | None = None,
+    ):
         self.cfg, self.tcfg = cfg, cfg.train
-        self.device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
+        self.device = torch.device(
+            device or ("cuda" if torch.cuda.is_available() else "cpu")
+        )
         self.model = model.to(self.device)
         self.train_loader, self.val_loader = train_loader, val_loader
         self.tracker = tracker or NullTracker()
@@ -43,10 +53,9 @@ class BaseTrainer(ABC):
         self.scaler = _make_scaler(self.use_amp)
 
         self.history: list[dict] = []
-        self.best: Optional[float] = None
+        self.best: float | None = None
         self.best_epoch = 0
         self.bad_epochs = 0
-
 
     @abstractmethod
     def build_optimizer(self) -> torch.optim.Optimizer: ...
@@ -63,8 +72,7 @@ class BaseTrainer(ABC):
         """Hook, called before model.train() (e.g. freeze / unfreeze schedule)"""
 
     def on_best(self) -> None:
-        """Hook, called right after best.pt is written """
-
+        """Hook, called right after best.pt is written"""
 
     def build_scheduler(self, optimizer, steps_per_epoch: int):
 
@@ -83,15 +91,15 @@ class BaseTrainer(ABC):
 
         return torch.optim.lr_scheduler.LambdaLR(optimizer, factor)
 
-
     def _to_device(self, batch: dict) -> dict:
-        
-        return {k: v.to(self.device, non_blocking=True) if torch.is_tensor(v) else v
-                for k, v in batch.items()}
+
+        return {
+            k: v.to(self.device, non_blocking=True) if torch.is_tensor(v) else v
+            for k, v in batch.items()
+        }
 
     def _autocast(self):
         return torch.autocast(device_type=self.device.type, enabled=self.use_amp)
-    
 
     def _run_epoch(self, loader: DataLoader, train: bool, desc: str) -> dict:
         totals: dict[str, float] = defaultdict(float)
@@ -106,7 +114,9 @@ class BaseTrainer(ABC):
                     self.scaler.scale(loss).backward()
                     if self.grad_clip > 0:
                         self.scaler.unscale_(self.optimizer)
-                        nn.utils.clip_grad_norm_(self.model.parameters(), self.grad_clip)
+                        nn.utils.clip_grad_norm_(
+                            self.model.parameters(), self.grad_clip
+                        )
                     self.scaler.step(self.optimizer)
                     self.scaler.update()
                     self.scheduler.step()
@@ -118,16 +128,23 @@ class BaseTrainer(ABC):
                 seen += n
         return {k: v / max(seen, 1) for k, v in totals.items()}
 
-    def _is_better(self, value: float) -> bool:    
+    def _is_better(self, value: float) -> bool:
         if self.best is None:
             return True
         return value > self.best if self.mode == "max" else value < self.best
 
-    def _maybe_resume(self) -> int:  
+    def _maybe_resume(self) -> int:
         last = self.ckpt_dir / "last.pt"
         if not (self.tcfg.get("resume", False) and last.exists()):
             return 0
-        state = load_checkpoint(last, self.model, self.optimizer, self.scheduler,self.scaler, map_location=self.device)
+        state = load_checkpoint(
+            last,
+            self.model,
+            self.optimizer,
+            self.scheduler,
+            self.scaler,
+            map_location=self.device,
+        )
         extra = state.get("extra", {})
         self.history = extra.get("history", [])
         self.best = state.get("best_metric")
@@ -136,7 +153,7 @@ class BaseTrainer(ABC):
         self.log.info(f"resumed from {last} at epoch {state['epoch']}")
         return int(state["epoch"])
 
-    def fit(self) -> dict:   
+    def fit(self) -> dict:
         t, t0 = self.tcfg, time.time()
         self.ckpt_dir.mkdir(parents=True, exist_ok=True)
         save_config(self.cfg, self.ckpt_dir / "config.yaml")
@@ -152,16 +169,22 @@ class BaseTrainer(ABC):
             self.model.eval()
             va = self._run_epoch(self.val_loader, False, f"val   {epoch + 1}/{epochs}")
 
-            row = {"epoch": epoch + 1,
-                   **{f"train_{k}": v for k, v in tr.items()},
-                   **{f"val_{k}": v for k, v in va.items()},
-                   "lr": max(g["lr"] for g in self.optimizer.param_groups),
-                   "epoch_seconds": time.time() - e0}
+            row = {
+                "epoch": epoch + 1,
+                **{f"train_{k}": v for k, v in tr.items()},
+                **{f"val_{k}": v for k, v in va.items()},
+                "lr": max(g["lr"] for g in self.optimizer.param_groups),
+                "epoch_seconds": time.time() - e0,
+            }
             self.history.append(row)
 
             improved = self._is_better(row[self.monitor])
             if improved:
-                self.best, self.best_epoch, self.bad_epochs = row[self.monitor], epoch + 1, 0
+                self.best, self.best_epoch, self.bad_epochs = (
+                    row[self.monitor],
+                    epoch + 1,
+                    0,
+                )
             else:
                 self.bad_epochs += 1
 
@@ -170,33 +193,59 @@ class BaseTrainer(ABC):
                 self._save(epoch + 1, "best.pt")
                 self.on_best()
 
-            self.tracker.log_metrics({k: v for k, v in row.items() if k != "epoch"},
-                                     step=epoch + 1)
-            shown = " | ".join(f"{k}={v:.4f}" for k, v in row.items()
-                               if k in ("train_loss", "train_acc", "val_loss", "val_acc"))
-            self.log.info(f"epoch {epoch + 1}/{epochs} | {shown} | lr={row['lr']:.2e}"
-                          f"{' *' if improved else ''}")
+            self.tracker.log_metrics(
+                {k: v for k, v in row.items() if k != "epoch"}, step=epoch + 1
+            )
+            shown = " | ".join(
+                f"{k}={v:.4f}"
+                for k, v in row.items()
+                if k in ("train_loss", "train_acc", "val_loss", "val_acc")
+            )
+            self.log.info(
+                f"epoch {epoch + 1}/{epochs} | {shown} | lr={row['lr']:.2e}"
+                f"{' *' if improved else ''}"
+            )
 
             if patience and self.bad_epochs >= patience:
-                self.log.info(f"early stopping: no {self.monitor} gain for {patience} epochs")
+                self.log.info(
+                    f"early stopping: no {self.monitor} gain for {patience} epochs"
+                )
                 break
 
         hist_path = self.ckpt_dir / "history.json"
         hist_path.write_text(json.dumps(self.history, indent=2))
-        self.tracker.log_params({"best_" + self.monitor: self.best,
-                                 "best_epoch": self.best_epoch,
-                                 "best_checkpoint": str(self.ckpt_dir / "best.pt")})
+        self.tracker.log_params(
+            {
+                "best_" + self.monitor: self.best,
+                "best_epoch": self.best_epoch,
+                "best_checkpoint": str(self.ckpt_dir / "best.pt"),
+            }
+        )
         self.tracker.log_artifact(str(hist_path))
         self.tracker.log_artifact(str(self.ckpt_dir / "config.yaml"))
-        return {"best_metric": self.best, "monitor": self.monitor,
-                "best_epoch": self.best_epoch, "epochs_run": len(self.history),
-                "train_seconds": time.time() - t0,
-                "best_checkpoint": str(self.ckpt_dir / "best.pt"),
-                "history": self.history}
+        return {
+            "best_metric": self.best,
+            "monitor": self.monitor,
+            "best_epoch": self.best_epoch,
+            "epochs_run": len(self.history),
+            "train_seconds": time.time() - t0,
+            "best_checkpoint": str(self.ckpt_dir / "best.pt"),
+            "history": self.history,
+        }
 
     def _save(self, epoch_done: int, name: str) -> None:
-        save_checkpoint(self.ckpt_dir / name, self.model, self.optimizer, self.scheduler,
-                        self.scaler, epoch=epoch_done, best_metric=self.best,
-                        config=self.cfg.to_dict(),
-                        extra={"history": self.history, "best_epoch": self.best_epoch,
-                               "bad_epochs": self.bad_epochs})
+        save_checkpoint(
+            self.ckpt_dir / name,
+            self.model,
+            self.optimizer,
+            self.scheduler,
+            self.scaler,
+            epoch=epoch_done,
+            best_metric=self.best,
+            config=self.cfg.to_dict(),
+            extra={
+                "history": self.history,
+                "best_epoch": self.best_epoch,
+                "bad_epochs": self.bad_epochs,
+            },
+        )

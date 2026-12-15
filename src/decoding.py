@@ -14,8 +14,11 @@ src/visualization/attention_visualize.visualize_caption_attention.
 Only the decoder's `init_state` and `step` are used, so any decoder with that
 interface works.
 """
+
 from __future__ import annotations
-from typing import Optional, Sequence
+
+from collections.abc import Sequence
+
 import torch
 
 
@@ -25,8 +28,9 @@ def _prep(decoder, feats: torch.Tensor) -> torch.Tensor:
 
 
 @torch.no_grad()
-def greedy_decode(decoder, feats: torch.Tensor, bos_idx: int, eos_idx: int,
-                  max_len: int = 30) -> list[dict]:
+def greedy_decode(
+    decoder, feats: torch.Tensor, bos_idx: int, eos_idx: int, max_len: int = 30
+) -> list[dict]:
     """feats (B, N, E) -> list of B results"""
     was_training = decoder.training
     decoder.eval()
@@ -60,8 +64,15 @@ def greedy_decode(decoder, feats: torch.Tensor, bos_idx: int, eos_idx: int,
 
 
 @torch.no_grad()
-def _beam_one(decoder, feats: torch.Tensor, bos_idx: int, eos_idx: int,
-              beam_size: int, max_len: int, length_penalty: float) -> dict:
+def _beam_one(
+    decoder,
+    feats: torch.Tensor,
+    bos_idx: int,
+    eos_idx: int,
+    beam_size: int,
+    max_len: int,
+    length_penalty: float,
+) -> dict:
     """feats (1, N, E) -> best result for one image"""
     k, dev = beam_size, feats.device
     feats = feats.expand(k, -1, -1)
@@ -79,7 +90,7 @@ def _beam_one(decoder, feats: torch.Tensor, bos_idx: int, eos_idx: int,
 
     for t in range(max_len):
         logits, h, c, alpha = decoder.step(tokens, h, c, feats, proj)
-        cand = scores.unsqueeze(1) + logits.float().log_softmax(-1)       # (k, V)
+        cand = scores.unsqueeze(1) + logits.float().log_softmax(-1)  # (k, V)
         vocab = cand.size(1)
         top_scores, top_idx = cand.view(-1).topk(2 * k)
         beam_ids, word_ids = top_idx // vocab, top_idx % vocab
@@ -90,8 +101,9 @@ def _beam_one(decoder, feats: torch.Tensor, bos_idx: int, eos_idx: int,
                 break
             if wi == eos_idx:
                 words = seqs[bi].tolist()
-                finished.append((norm(s, len(words) + 1), words,
-                                 seq_alphas[bi].float().cpu(), s))
+                finished.append(
+                    (norm(s, len(words) + 1), words, seq_alphas[bi].float().cpu(), s)
+                )
             else:
                 keep_beams.append(bi)
                 keep_words.append(wi)
@@ -105,50 +117,84 @@ def _beam_one(decoder, feats: torch.Tensor, bos_idx: int, eos_idx: int,
         bi = torch.tensor(keep_beams, device=dev)
         wi = torch.tensor(keep_words, device=dev)
         seqs = torch.cat([seqs[bi], wi.unsqueeze(1)], 1)
-        seq_alphas = torch.cat([seq_alphas[bi], alpha[bi].unsqueeze(1).to(seq_alphas.dtype)], 1)
+        seq_alphas = torch.cat(
+            [seq_alphas[bi], alpha[bi].unsqueeze(1).to(seq_alphas.dtype)], 1
+        )
         h, c, tokens = h[bi], c[bi], wi
         scores = torch.tensor(keep_scores, device=dev)
-        if n < k:   # fewer than k live beams left: shrink the batch to match
+        if n < k:  # fewer than k live beams left: shrink the batch to match
             feats, proj = feats[:n], proj[:n]
         k = n
 
-    if not finished:   # hit max_len without <eos>: rank the live beams instead
+    if not finished:  # hit max_len without <eos>: rank the live beams instead
         for i in range(seqs.size(0)):
             words = seqs[i].tolist()
-            finished.append((norm(scores[i].item(), len(words)), words,
-                             seq_alphas[i].float().cpu(), scores[i].item()))
+            finished.append(
+                (
+                    norm(scores[i].item(), len(words)),
+                    words,
+                    seq_alphas[i].float().cpu(),
+                    scores[i].item(),
+                )
+            )
     _, words, alphas, raw = max(finished, key=lambda f: f[0])
     return {"tokens": words, "alphas": alphas, "score": raw}
 
 
 @torch.no_grad()
-def beam_search(decoder, feats: torch.Tensor, bos_idx: int, eos_idx: int,
-                beam_size: int = 3, max_len: int = 30,
-                length_penalty: float = 0.7) -> list[dict]:
+def beam_search(
+    decoder,
+    feats: torch.Tensor,
+    bos_idx: int,
+    eos_idx: int,
+    beam_size: int = 3,
+    max_len: int = 30,
+    length_penalty: float = 0.7,
+) -> list[dict]:
     """feats (B, N, E) -> list of B results (images are decoded one at a time)"""
     if beam_size <= 1:
         return greedy_decode(decoder, feats, bos_idx, eos_idx, max_len)
     was_training = decoder.training
     decoder.eval()
     feats = _prep(decoder, feats)
-    out = [_beam_one(decoder, feats[i:i + 1], bos_idx, eos_idx, beam_size, max_len,
-                     length_penalty) for i in range(feats.size(0))]
+    out = [
+        _beam_one(
+            decoder,
+            feats[i : i + 1],
+            bos_idx,
+            eos_idx,
+            beam_size,
+            max_len,
+            length_penalty,
+        )
+        for i in range(feats.size(0))
+    ]
     decoder.train(was_training)
     return out
 
 
 @torch.no_grad()
-def generate(model, images: Optional[torch.Tensor] = None, feats: Optional[torch.Tensor] = None,
-             *, bos_idx: int, eos_idx: int, method: str = "beam", beam_size: int = 3,
-             max_len: int = 30, length_penalty: float = 0.7) -> list[dict]:
+def generate(
+    model,
+    images: torch.Tensor | None = None,
+    feats: torch.Tensor | None = None,
+    *,
+    bos_idx: int,
+    eos_idx: int,
+    method: str = "beam",
+    beam_size: int = 3,
+    max_len: int = 30,
+    length_penalty: float = 0.7,
+) -> list[dict]:
     """Caption a batch with a CaptionModel, from images or precomputed features."""
     if feats is None:
         feats = model.encode(images)
     if method == "greedy":
         return greedy_decode(model.decoder, feats, bos_idx, eos_idx, max_len)
     if method == "beam":
-        return beam_search(model.decoder, feats, bos_idx, eos_idx, beam_size, max_len,
-                           length_penalty)
+        return beam_search(
+            model.decoder, feats, bos_idx, eos_idx, beam_size, max_len, length_penalty
+        )
     raise ValueError(f"unknown decoding method '{method}' (greedy | beam)")
 
 
@@ -162,7 +208,9 @@ if __name__ == "__main__":
 
     torch.manual_seed(0)
     V, BOS, EOS = 30, 1, 2
-    dec = AttentionLSTMDecoder(V, feature_dim=16, embed_dim=8, hidden_dim=16, attention_dim=8)
+    dec = AttentionLSTMDecoder(
+        V, feature_dim=16, embed_dim=8, hidden_dim=16, attention_dim=8
+    )
     feats = torch.randn(3, 49, 16)
 
     g = greedy_decode(dec, feats, BOS, EOS, max_len=10)
@@ -181,5 +229,7 @@ if __name__ == "__main__":
     with torch.no_grad():
         dec.fc.bias[EOS] = 100.0
     assert all(r["tokens"] == [] for r in greedy_decode(dec, feats, BOS, EOS))
-    assert all(r["tokens"] == [] for r in beam_search(dec, feats, BOS, EOS, beam_size=3))
+    assert all(
+        r["tokens"] == [] for r in beam_search(dec, feats, BOS, EOS, beam_size=3)
+    )
     print("greedy", g[0]["tokens"], "| beam", b[0]["tokens"], "ok")
