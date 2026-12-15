@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Optional, Sequence
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
@@ -13,6 +14,7 @@ import torch.nn.functional as F
 
 IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+SPECIAL_TOKENS = frozenset({"<pad>", "<sos>", "<eos>", "<unk>"})
 
 
 def prepare_image(image: np.ndarray | torch.Tensor, denormalize: bool = False) -> np.ndarray:
@@ -37,16 +39,23 @@ def prepare_image(image: np.ndarray | torch.Tensor, denormalize: bool = False) -
     return np.clip(arr, 0.0, 1.0).astype(np.float32)
 
 
-def reshape_attention(attn: np.ndarray | torch.Tensor) -> np.ndarray:
+def reshape_attention(
+    attn: np.ndarray | torch.Tensor, grid: tuple[int, int] | None = None
+) -> np.ndarray:
     """Normalize attention weights to shape (T, H_feat, W_feat)."""
     arr = attn.detach().cpu().float().numpy() if isinstance(attn, torch.Tensor) else np.asarray(attn, dtype=np.float32)
     if arr.ndim == 3:
         return arr
     if arr.ndim == 2:
         steps, spatial = arr.shape
-        side = int(math.isqrt(spatial))
+        if grid is not None:
+            h, w = grid
+            if h * w != spatial:
+                raise ValueError(f"grid {grid} does not match flattened attention of length {spatial}")
+            return arr.reshape(steps, h, w)
+        side = math.isqrt(spatial)
         if side * side != spatial:
-            raise ValueError(f"Cannot reshape flattened attention of length {spatial} into a square grid")
+            raise ValueError(f"Flattened attention of length {spatial} is not square; pass grid=(H, W)")
         return arr.reshape(steps, side, side)
     raise ValueError(f"Expected 2D (T, H*W) or 3D (T, H, W) attention, got shape {arr.shape}")
 
@@ -70,21 +79,24 @@ def visualize_caption_attention(
     image: np.ndarray | torch.Tensor,
     words: Sequence[str],
     attention_weights: np.ndarray | torch.Tensor,
-    save_path: Optional[str | Path] = None,
+    save_path: str | Path | None = None,
     denormalize: bool = False,
     alpha: float = 0.5,
     cmap: str = "jet",
     max_cols: int = 6,
-    suptitle: Optional[str] = None,
+    suptitle: str | None = None,
     show: bool = False,
+    grid: tuple[int, int] | None = None,
 ) -> plt.Figure:
     """Plot original image followed by per-word attention heatmaps."""
     img = prepare_image(image, denormalize=denormalize)
-    attn = reshape_attention(attention_weights)
+    attn = reshape_attention(attention_weights, grid)
 
     n_words = min(len(words), attn.shape[0])
-    words = list(words[:n_words])
-    attn = attn[:n_words]
+    keep = [i for i in range(n_words) if words[i] not in SPECIAL_TOKENS]
+    words = [words[i] for i in keep]
+    attn = attn[keep]
+    n_words = len(words)
 
     total_panels = n_words + 1
     ncols = min(max_cols, total_panels)
@@ -135,3 +147,9 @@ if __name__ == "__main__":
     visualize_caption_attention(dummy_img, dummy_words, dummy_attn, save_path=out_file)
     print(f"saved smoke attention plot to {out_file}")
     out_file.unlink(missing_ok=True)
+
+    # non-square grid + special token is skipped
+    rect = rng.dirichlet(np.ones(6 * 8), size=len(dummy_words) + 1).astype(np.float32)
+    fig = visualize_caption_attention(dummy_img, dummy_words + ["<eos>"], rect, grid=(6, 8))
+    assert len([ax for ax in fig.axes if ax.get_title()]) == len(dummy_words) + 1
+    print("ok")

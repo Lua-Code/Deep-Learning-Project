@@ -1,41 +1,50 @@
+"""Caption metrics: corpus BLEU-1..4 and ROUGE-L against all references per image.
+
+Text is cleaned with the same `tokenize` used to build the references
+(src/data/caption_utils.py), and special tokens are dropped from predictions first,
+so the scores do not depend on whether the decoder strips <eos>/<pad>.
+Corpus BLEU is unsmoothed, to match published numbers; smoothing (method1) is used
+only for per-image sentence scores, where zero n-gram counts are common.
+"""
 from __future__ import annotations
 
 from typing import Sequence
+
 from nltk.translate.bleu_score import SmoothingFunction, corpus_bleu, sentence_bleu
 
-try:
-    from rouge_score import rouge_scorer as _rouge_scorer
-except ImportError:
-    _rouge_scorer = None
+from src.data.caption_utils import tokenize
 
+SPECIAL_TOKENS = frozenset({"<pad>", "<sos>", "<eos>", "<unk>"})
 
 METRIC_DESCRIPTIONS = {
     "bleu1": "Unigram precision with brevity penalty against all references; measures word-level overlap.",
     "bleu2": "Cumulative 1-2 gram BLEU; captures short local phrases (e.g. 'yellow breast').",
     "bleu3": "Cumulative 1-3 gram BLEU; rewards 3-word descriptive chunks.",
-    "bleu4": "Cumulative 1-4 gram BLEU; standard overall caption fluency and adequacy score.",
+    "bleu4": "Cumulative 1-4 gram BLEU (unsmoothed corpus score); standard caption fluency and adequacy score.",
     "rouge_l": "Longest Common Subsequence F1 (max over references per image); measures structural recall.",
 }
 
 
-def _tokenize(text: str) -> list[str]:
-    return text.lower().strip().split()
+def _tokenize(text: str | Sequence[str]) -> list[str]:
+    """Drop special tokens, then clean and split exactly like the reference captions."""
+    words = text.split() if isinstance(text, str) else list(text)
+    return tokenize(" ".join(w for w in words if w not in SPECIAL_TOKENS))
 
 
 def _normalize_inputs(
     predictions: Sequence[str] | Sequence[Sequence[str]],
     references: Sequence[Sequence[str]] | Sequence[Sequence[Sequence[str]]],
 ) -> tuple[list[list[str]], list[list[list[str]]]]:
-    """Normalize string or pre-tokenized inputs into token lists."""
+    """Normalize string or pre-tokenized inputs into cleaned token lists."""
     if len(predictions) != len(references):
         raise ValueError(
             f"predictions ({len(predictions)}) and references ({len(references)}) must have the same length"
         )
-    hyps = [_tokenize(p) if isinstance(p, str) else list(p) for p in predictions]
-    refs = [
-        [_tokenize(r) if isinstance(r, str) else list(r) for r in img_refs]
-        for img_refs in references
-    ]
+    for i, img_refs in enumerate(references):
+        if not img_refs:
+            raise ValueError(f"image {i} has no reference captions")
+    hyps = [_tokenize(p) for p in predictions]
+    refs = [[_tokenize(r) for r in img_refs] for img_refs in references]
     return hyps, refs
 
 
@@ -54,8 +63,6 @@ def _lcs_length(a: Sequence[str], b: Sequence[str]) -> int:
 
 
 def _rouge_l_f1(hyp: Sequence[str], ref: Sequence[str]) -> float:
-    if not hyp or not ref:
-        return 0.0
     lcs = _lcs_length(hyp, ref)
     if lcs == 0:
         return 0.0
@@ -71,19 +78,16 @@ def compute_rouge_l(
     """Average per-image max ROUGE-L F1 across each image's reference captions."""
     if not hyps:
         return 0.0
-    scorer = _rouge_scorer.RougeScorer(["rougeL"], use_stemmer=False) if _rouge_scorer else None
-    scores: list[float] = []
-    for hyp, img_refs in zip(hyps, refs):
-        if not img_refs:
-            scores.append(0.0)
-            continue
-        if scorer is not None:
-            hyp_str = " ".join(hyp)
-            best = max(scorer.score(" ".join(r), hyp_str)["rougeL"].fmeasure for r in img_refs)
-        else:
-            best = max(_rouge_l_f1(hyp, r) for r in img_refs)
-        scores.append(float(best))
+    scores = [max(_rouge_l_f1(hyp, r) for r in img_refs) for hyp, img_refs in zip(hyps, refs)]
     return float(sum(scores) / len(scores))
+
+
+_BLEU_WEIGHTS = {
+    "bleu1": (1.0, 0.0, 0.0, 0.0),
+    "bleu2": (0.5, 0.5, 0.0, 0.0),
+    "bleu3": (1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0, 0.0),
+    "bleu4": (0.25, 0.25, 0.25, 0.25),
+}
 
 
 def compute_caption_metrics(
@@ -93,19 +97,8 @@ def compute_caption_metrics(
     """Compute corpus BLEU-1..4 and ROUGE-L against multi-reference ground truth."""
     hyps, refs = _normalize_inputs(predictions, references)
     if not hyps:
-        return {"bleu1": 0.0, "bleu2": 0.0, "bleu3": 0.0, "bleu4": 0.0, "rouge_l": 0.0}
-
-    smooth = SmoothingFunction().method1
-    weights = {
-        "bleu1": (1.0, 0.0, 0.0, 0.0),
-        "bleu2": (0.5, 0.5, 0.0, 0.0),
-        "bleu3": (1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0, 0.0),
-        "bleu4": (0.25, 0.25, 0.25, 0.25),
-    }
-    out = {
-        name: float(corpus_bleu(refs, hyps, weights=w, smoothing_function=smooth))
-        for name, w in weights.items()
-    }
+        return {name: 0.0 for name in (*_BLEU_WEIGHTS, "rouge_l")}
+    out = {name: float(corpus_bleu(refs, hyps, weights=w)) for name, w in _BLEU_WEIGHTS.items()}
     out["rouge_l"] = compute_rouge_l(hyps, refs)
     return out
 
@@ -115,12 +108,11 @@ def sentence_scores(
     references: Sequence[str] | Sequence[Sequence[str]],
 ) -> dict[str, float]:
     """Compute per-image BLEU-1, BLEU-4, and ROUGE-L for qualitative error analysis."""
-    hyp = _tokenize(prediction) if isinstance(prediction, str) else list(prediction)
-    refs = [_tokenize(r) if isinstance(r, str) else list(r) for r in references]
+    (hyp,), (refs,) = _normalize_inputs([prediction], [references])
     smooth = SmoothingFunction().method1
     return {
-        "bleu1": float(sentence_bleu(refs, hyp, weights=(1.0, 0.0, 0.0, 0.0), smoothing_function=smooth)),
-        "bleu4": float(sentence_bleu(refs, hyp, weights=(0.25, 0.25, 0.25, 0.25), smoothing_function=smooth)),
+        "bleu1": float(sentence_bleu(refs, hyp, weights=_BLEU_WEIGHTS["bleu1"], smoothing_function=smooth)),
+        "bleu4": float(sentence_bleu(refs, hyp, weights=_BLEU_WEIGHTS["bleu4"], smoothing_function=smooth)),
         "rouge_l": compute_rouge_l([hyp], [refs]),
     }
 
@@ -128,7 +120,7 @@ def sentence_scores(
 if __name__ == "__main__":
     # python -m src.evaluation.caption_metrics
     sample_preds = [
-        "a small yellow bird with black wings and a short beak",
+        "a small yellow bird with black wings and a short beak <eos>",
         "a white bird with a long orange bill",
     ]
     sample_refs = [
@@ -144,3 +136,12 @@ if __name__ == "__main__":
     metrics = compute_caption_metrics(sample_preds, sample_refs)
     for k, v in metrics.items():
         print(f"{k:10s}: {v:.4f}")
+
+    assert compute_caption_metrics(["a bird."], [["A bird"]])["bleu1"] == 1.0
+    assert sentence_scores("a bird <eos> <pad>", ["a bird"])["rouge_l"] == 1.0
+    try:
+        compute_caption_metrics(["a bird"], [[]])
+        raise AssertionError("empty references should raise")
+    except ValueError:
+        pass
+    print("ok")
