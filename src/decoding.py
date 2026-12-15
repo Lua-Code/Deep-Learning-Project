@@ -7,7 +7,7 @@ Inference-time decoding for the attention captioner.
     generate        dispatcher (method = "greedy" | "beam")
 
 Every function returns one dict per image:
-    {"tokens": [ids without <bos>/<eos>], "alphas": (len(tokens), N) tensor, "score": float}
+    {"tokens": [ids without <sos>/<eos>], "alphas": (len(tokens), N) tensor, "score": float}
 so `alphas` lines up word-for-word with the caption, ready for
 src/visualization/attention_visualize.visualize_caption_attention.
 

@@ -43,7 +43,7 @@ from src.utils.seed import set_seed
 HF_TRAIN, HF_TEST = "Multimodal-Fatima/CUB_train", "Multimodal-Fatima/CUB_test"
 IMAGENET_MEAN, IMAGENET_STD = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
 
-PAD, BOS, EOS, UNK = "<pad>", "<bos>", "<eos>", "<unk>"
+PAD, SOS, EOS, UNK = "<pad>", "<sos>", "<eos>", "<unk>"   # same special tokens as src/data/vocab.py
 _WORD = re.compile(r"[a-z]+(?:'[a-z]+)?")
 
 
@@ -63,7 +63,7 @@ class CaptionVocab:
     def __init__(self, itos: Sequence[str]):
         self.itos = list(itos)
         self.stoi = {w: i for i, w in enumerate(self.itos)}
-        self.pad_idx, self.bos_idx = self.stoi[PAD], self.stoi[BOS]
+        self.pad_idx, self.bos_idx = self.stoi[PAD], self.stoi[SOS]
         self.eos_idx, self.unk_idx = self.stoi[EOS], self.stoi[UNK]
 
     @classmethod
@@ -71,13 +71,13 @@ class CaptionVocab:
         counts = Counter(w for c in captions for w in tokenize(c))
         words = sorted((w for w, n in counts.items() if n >= min_freq),
                        key=lambda w: (-counts[w], w))
-        return cls([PAD, BOS, EOS, UNK] + words)
+        return cls([PAD, SOS, EOS, UNK] + words)
 
     def __len__(self) -> int:
         return len(self.itos)
 
     def encode(self, caption: str, max_len: int = 30) -> list[int]:
-        """<bos> w1..wk <eos>, at most max_len words"""
+        """<sos> w1..wk <eos>, at most max_len words"""
         ids = [self.stoi.get(w, self.unk_idx) for w in tokenize(caption)[:max_len]]
         return [self.bos_idx] + ids + [self.eos_idx]
 

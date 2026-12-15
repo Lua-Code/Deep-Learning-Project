@@ -42,7 +42,7 @@ train:
   amp: true
   grad_clip: 5.0
   early_stopping_patience: 5      # on val_ce
-  checkpoint_dir: checkpoints/caption_attn_lstm_resnet50
+  checkpoint_dir: checkpoints/caption   # team convention: checkpoints/<task>/best.pt
   resume: false
 
 tracking:

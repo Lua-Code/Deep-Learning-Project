@@ -65,7 +65,7 @@ class AttentionLSTMDecoder(nn.Module):
         """
         Teacher forcing.
         feats:    (B, N, E)
-        captions: (B, L) = <bos> w1 ... wk <eos> <pad>...
+        captions: (B, L) = <sos> w1 ... wk <eos> <pad>...
         returns logits (B, L-1, V) predicting captions[:, 1:], and alphas (B, L-1, N)
         """
         h, c, proj = self.init_state(feats)
