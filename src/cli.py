@@ -3,6 +3,7 @@
     python -m src.cli train   --task classification --config configs/cls_scratch.yaml [--set train.lr=0.0003 ...]
     python -m src.cli train   --task caption --config configs/caption.yaml [--set model.decoder.hidden_size=1024 ...]
     python -m src.cli eval    --task classification --checkpoint checkpoints/X/best.pt [--split test]
+    python -m src.cli eval    --task caption --checkpoint checkpoints/caption/best.pt [--split test] [--beam-size 3]
     python -m src.cli predict --task classification --checkpoint checkpoints/X/best.pt --image bird.jpg [--cam out.png]
     python -m src.cli gradcam --task classification --checkpoint checkpoints/X/best.pt [--n 8]
     python -m src.cli tune    --task classification [--search configs/tuning/cls_search.yaml] [--methods grid random]
@@ -11,8 +12,8 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 TASKS = ("classification", "colorization", "caption")
 HANDLERS: dict[str, dict[str, Callable]] = {c: {} for c in ("train", "eval", "predict", "gradcam", "tune")}
@@ -96,7 +97,14 @@ def train_caption(args) -> None:
 @handler("eval", "classification")
 def eval_cls(args) -> None:
     import numpy as np
-    from src.evaluation.cls_metrics import (METRIC_DESCRIPTIONS, compute_metrics,confusion, most_confused, per_class_report)
+
+    from src.evaluation.cls_metrics import (
+        METRIC_DESCRIPTIONS,
+        compute_metrics,
+        confusion,
+        most_confused,
+        per_class_report,
+    )
 
     cfg, data, _, _, preds = _eval_setup(args)
     metrics = compute_metrics(preds["y_true"], preds["y_pred"], preds["top5"])
@@ -121,6 +129,13 @@ def eval_cls(args) -> None:
     print(f"\nsaved to {out}/")
 
 
+@handler("eval", "caption")
+def eval_caption(args) -> None:
+    from src.evaluation.caption_eval import run_caption_eval
+
+    run_caption_eval(args)
+
+
 @handler("gradcam", "classification")
 def gradcam_cls(args) -> None:
     from src.visualization.gradcam import gradcam_figure, select_positions
@@ -140,6 +155,7 @@ def predict_cls(args) -> None:
     import matplotlib.pyplot as plt
     import torch
     from PIL import Image
+
     from src.data.cub_dataset import load_cub
     from src.data.transforms import build_eval_transform, denormalize
     from src.models.classifier import load_classifier
@@ -200,6 +216,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--config", default=None, help="default: config.yaml next to the checkpoint")
     sp.add_argument("--split", choices=("val", "test"), default="test")
     sp.add_argument("--out-dir", default=None)
+    sp.add_argument("--beam-size", type=int, default=None, help="caption only; default: decoding.beam_size in the config, else 3")
 
     sp = with_task(sub.add_parser("predict", help="predict one image"))
     sp.add_argument("--checkpoint", required=True)

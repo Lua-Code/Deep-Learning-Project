@@ -1,6 +1,6 @@
 # Search spaces for grid AND random search
 # Grid trials = product of the `grid` list lengths: 3 x 2 x 2 = 12
-base_config: configs/cls_transfer.yaml
+base_config: configs/cls_scratch.yaml
 trial_epochs: 6          
 seed: 42                 
 
