@@ -3,7 +3,6 @@ seed: 42
 
 data:
   cache_dir: null                 # Hugging Face cache (null = default HF_HOME)
-  processed_dir: data/processed   # reuses splits.json from prepare-data when it matches
   val_fraction: 0.15              # same stratified split as classification
   image_size: 224                 # must be divisible by 32
   batch_size: 32

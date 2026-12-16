@@ -7,7 +7,7 @@ channel L and predicts the two color channels a and b.
 
 | File | What it does |
 |---|---|
-| `src/data/colorization_dataset.py` | CUB from Hugging Face, same stratified train/val split as classification. Crop, flip and mild jitter on the color image, then RGB to Lab. Also `rgb_to_lab`, `lab_to_rgb`, `lab_norm_to_rgb` and `l_to_encoder_input` |
+| `src/data/colorization_dataset.py` | Wraps the shared `load_cub` data (`src/data/cub_dataset.py`), so it uses the same stratified train/val split as classification and captioning. Crop, flip and mild jitter on the color image, then RGB to Lab. Also `rgb_to_lab`, `lab_to_rgb`, `lab_norm_to_rgb` and `l_to_encoder_input` |
 | `src/models/colorizer.py` | U-Net decoder on the shared encoder, with skips from strides 4, 8 and 16. `build_colorizer`, `load_colorizer`, `Colorizer.colorize` |
 | `src/losses/color_loss.py` | L1 or smooth L1 on normalized ab |
 | `src/training/color_trainer.py` | `ColorizationTrainer` (a `BaseTrainer`) and `run_colorization` |
@@ -15,7 +15,7 @@ channel L and predicts the two color channels a and b.
 
 ## Inputs and outputs
 
-- Dataset item: `{"L": (1, H, W) in [0, 1], "ab": (2, H, W) about [-1, 1], "index": i}`.
+- Dataset item: `{"L": (1, H, W) in [0, 1], "ab": (2, H, W) about [-1, 1], "index": row}`, where `row` is the source row in the Hugging Face split.
   L is Lab L / 100 and ab is Lab ab / 110.
 - `Colorizer(L)` returns ab in [-1, 1] (tanh). Inside, L is copied to 3 channels and
   normalized with the ImageNet mean and std, which is what the encoder was trained with.

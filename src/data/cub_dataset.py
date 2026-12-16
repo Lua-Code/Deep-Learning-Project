@@ -114,6 +114,8 @@ def make_loader(
     drop_last: bool = False,
     seed: int = 42,
 ) -> DataLoader:
+    from src.utils.seed import seed_worker
+
     generator = torch.Generator().manual_seed(seed) if shuffle else None
     return DataLoader(
         dataset,
@@ -123,6 +125,7 @@ def make_loader(
         pin_memory=torch.cuda.is_available(),
         persistent_workers=num_workers > 0,
         drop_last=drop_last,
+        worker_init_fn=seed_worker,  # reproducible random augmentation in worker processes
         generator=generator,
     )
 

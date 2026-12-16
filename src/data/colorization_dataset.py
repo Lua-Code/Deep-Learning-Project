@@ -1,16 +1,15 @@
 
 from __future__ import annotations
-import json
-from dataclasses import dataclass
-from pathlib import Path
-from typing import Optional, Sequence
+from typing import TYPE_CHECKING, Optional, Sequence
 
 import numpy as np
 import torch
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import Dataset
 
-HF_TRAIN, HF_TEST = "Multimodal-Fatima/CUB_train", "Multimodal-Fatima/CUB_test"
-IMAGENET_MEAN, IMAGENET_STD = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
+from src.data.transforms import IMAGENET_MEAN, IMAGENET_STD
+
+if TYPE_CHECKING:
+    from src.data.cub_dataset import CUBData
 
 L_SCALE = 100.0    
 AB_SCALE = 110.0   
@@ -105,43 +104,12 @@ class ColorizationDataset(Dataset):
     def __getitem__(self, i: int) -> dict:
         rgb = self.transform(self._pil(i))            
         L, ab = normalize_lab(rgb_to_lab(rgb))
-        return {"L": L, "ab": ab, "index": i}
+        return {"L": L, "ab": ab, "index": int(self.indices[i])}   # source (HF) row
 
 
-@dataclass
-class ColorData:
-    train_hf: object
-    test_hf: object
-    train_idx: np.ndarray
-    val_idx: np.ndarray
-
-
-def _train_val_indices(labels: np.ndarray, val_fraction: float, seed: int,
-                       processed_dir: Optional[str]) -> tuple[np.ndarray, np.ndarray]:
-    if processed_dir:
-        path = Path(processed_dir) / "splits.json"
-        if path.exists():
-            s = json.loads(path.read_text(encoding="utf-8"))
-            if s.get("seed") == seed and float(s.get("val_fraction", -1)) == float(val_fraction):
-                return np.asarray(s["train_idx"]), np.asarray(s["val_idx"])
-    from sklearn.model_selection import train_test_split
-    tr, va = train_test_split(np.arange(len(labels)), test_size=val_fraction,
-                              stratify=labels, random_state=seed)
-    return np.sort(tr), np.sort(va)
-
-
-def load_color_data(cache_dir: Optional[str] = None, val_fraction: float = 0.15, seed: int = 42,
-                    processed_dir: Optional[str] = "data/processed", with_test: bool = True) -> ColorData:
-    from datasets import load_dataset
-    train_hf = load_dataset(HF_TRAIN, split="train", cache_dir=cache_dir)
-    labels = np.asarray(train_hf.remove_columns("image")["label"])
-    tr, va = _train_val_indices(labels, val_fraction, seed, processed_dir)
-    test_hf = load_dataset(HF_TEST, split="test", cache_dir=cache_dir) if with_test else None
-    return ColorData(train_hf, test_hf, tr, va)
-
-
-def build_color_datasets(data: ColorData, d_cfg) -> dict[str, ColorizationDataset]:
-    """d_cfg: the `data` section of configs/colorization.yaml"""
+def build_color_datasets(data: "CUBData", d_cfg) -> dict[str, ColorizationDataset]:
+    """data: from src.data.cub_dataset.load_cub (same split as classification and captioning).
+    d_cfg: the `data` section of configs/colorization.yaml"""
     aug = d_cfg.aug
     train_tf = build_color_train_transform(d_cfg.image_size, aug.crop_scale, aug.hflip,
                                            aug.brightness, aug.contrast, aug.saturation)
@@ -151,16 +119,6 @@ def build_color_datasets(data: ColorData, d_cfg) -> dict[str, ColorizationDatase
     if data.test_hf is not None:
         out["test"] = ColorizationDataset(data.test_hf, None, eval_tf)
     return out
-
-
-def make_color_loader(ds: Dataset, batch_size: int, shuffle: bool, num_workers: int = 2,
-                      drop_last: bool = False, seed: int = 0) -> DataLoader:
-    from src.utils.seed import seed_worker
-    g = torch.Generator().manual_seed(seed)
-    return DataLoader(ds, batch_size=batch_size, shuffle=shuffle, num_workers=num_workers,
-                      drop_last=drop_last, pin_memory=torch.cuda.is_available(),
-                      worker_init_fn=seed_worker, generator=g,
-                      persistent_workers=num_workers > 0)
 
 
 if __name__ == "__main__":
@@ -184,6 +142,8 @@ if __name__ == "__main__":
     item = ds[0]
     assert item["L"].shape == (1, 64, 64) and item["ab"].shape == (2, 64, 64)
     assert 0 <= item["L"].min() and item["L"].max() <= 1 and item["ab"].abs().max() <= 1.1
+    sub = ColorizationDataset(imgs, [3, 1], build_color_eval_transform(64))
+    assert sub[0]["index"] == 3 and sub[1]["index"] == 1, "index must be the source row"
     x = l_to_encoder_input(item["L"].unsqueeze(0))
     assert x.shape == (1, 3, 64, 64)
     gray = ColorizationDataset([Image.new("RGB", (64, 64), (128, 128, 128))], None,

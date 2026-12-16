@@ -23,8 +23,8 @@ from typing import Optional
 import torch
 
 from src.config import Config
-from src.data.colorization_dataset import (ColorData, build_color_datasets, lab_norm_to_rgb,
-                                           load_color_data, make_color_loader)
+from src.data.colorization_dataset import build_color_datasets, lab_norm_to_rgb
+from src.data.cub_dataset import CUBData, load_cub, make_loader
 from src.losses.color_loss import build_color_loss
 from src.models.colorizer import Colorizer, build_colorizer
 from src.training.base_trainer import BaseTrainer
@@ -93,16 +93,15 @@ class ColorizationTrainer(BaseTrainer):
                       self.cfg.model.encoder.name, extra={"val_loss": self.best, "task": "colorization"})
 
 
-def run_colorization(cfg: Config, data: Optional[ColorData] = None,
+def run_colorization(cfg: Config, data: Optional[CUBData] = None,
                      tracker: Optional[Tracker] = None) -> dict:
     set_seed(cfg.seed)
     d = cfg.data
-    data = data or load_color_data(d.cache_dir, d.val_fraction, cfg.seed,
-                                   d.get("processed_dir", "data/processed"), with_test=False)
+    data = data or load_cub(d.cache_dir, d.val_fraction, cfg.seed)
     ds = build_color_datasets(data, d)
-    train_loader = make_color_loader(ds["train"], d.batch_size, shuffle=True,
-                                     num_workers=d.num_workers, drop_last=True, seed=cfg.seed)
-    val_loader = make_color_loader(ds["val"], d.batch_size, shuffle=False, num_workers=d.num_workers)
+    train_loader = make_loader(ds["train"], d.batch_size, shuffle=True,
+                               num_workers=d.num_workers, drop_last=True, seed=cfg.seed)
+    val_loader = make_loader(ds["val"], d.batch_size, shuffle=False, num_workers=d.num_workers)
 
     model = build_colorizer(cfg.model)
     own_tracker = tracker is None
@@ -130,7 +129,9 @@ if __name__ == "__main__":
     for _ in range(24):          # smooth random color blobs, so there is something to learn
         base = rng.random((4, 4, 3))
         imgs.append(Image.fromarray((base * 255).astype("uint8")).resize((80, 72), Image.BILINEAR))
-    fake = ColorData(train_hf=imgs, test_hf=None, train_idx=np.arange(16), val_idx=np.arange(16, 24))
+    fake = CUBData(train_hf=imgs, test_hf=None, train_labels=np.zeros(24, dtype=int),
+                   test_labels=np.zeros(0, dtype=int), train_idx=np.arange(16),
+                   val_idx=np.arange(16, 24), class_names=["fake"])
 
     with tempfile.TemporaryDirectory() as tmp:
         def make_cfg(epochs, resume, freeze):
@@ -156,7 +157,7 @@ if __name__ == "__main__":
         cfg = make_cfg(2, False, -1)
         model = build_colorizer(cfg.model)
         ds = build_color_datasets(fake, cfg.data)
-        ld = make_color_loader(ds["train"], 8, True, 0)
+        ld = make_loader(ds["train"], 8, True, 0)
         t = ColorizationTrainer(cfg, model, ld, ld)
         t.on_epoch_start(0); t.on_epoch_start(5)
         assert not any(p.requires_grad for p in t.model.encoder.parameters())
