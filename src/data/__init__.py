@@ -1,1 +1,1 @@
-"""CUB-200-2011 data: dataset loading, transforms, caption utilities and EDA."""
+"""Data module for CUB and caption datasets."""
