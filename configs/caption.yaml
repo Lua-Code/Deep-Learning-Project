@@ -3,7 +3,7 @@ seed: 42
 
 data:
   cache_dir: null                 # Hugging Face cache (null = default HF_HOME)
-  processed_dir: data/processed   # reuses splits.json from prepare-data when it matches
+  processed_dir: data/processed   # reuses captions_train.json from prepare-data when present
   val_fraction: 0.15
   image_size: 224                 # 224 -> 7x7 = 49 attention regions
   batch_size: 64

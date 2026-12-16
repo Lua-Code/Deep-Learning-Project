@@ -13,244 +13,56 @@ Captioning trainer: frozen shared encoder + attention LSTM decoder.
   runs the decoder. This saves most of the T4 time.
 - Logs to MLflow (tracking.*) through the shared Tracker.
 
-This module is self-contained on the data side: it reads CUB + captions straight
-from Hugging Face, uses a minimal tokenizer/vocabulary, and does not import
-src/data/*. If data/processed/splits.json (from `prepare-data`) exists with the
-same seed and val_fraction, its train/val indices are reused so the split
-matches the classification runs.
+Data comes from the shared src/data modules: `load_cub` (same stratified train/val
+split as classification), `extract_captions` (or data/processed/captions_train.json
+from `prepare-data`), `Vocabulary`, `CaptionDataset` and `caption_collate`.
+The vocabulary is built from the training captions only and saved as
+checkpoint_dir/vocab.json, which `load_captioner` reads.
 """
 
 from __future__ import annotations
 
 import hashlib
-import json
-import re
-from collections import Counter
-from collections.abc import Sequence
-from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 import torch
 import torch.nn.functional as F
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import DataLoader
 from tqdm import tqdm
 
 from src.config import Config
+from src.data.caption_dataset import CaptionDataset
+from src.data.caption_utils import extract_captions, load_captions
+from src.data.collate import caption_collate
+from src.data.cub_dataset import CUBData, CUBDataset, load_cub
+from src.data.transforms import build_eval_transform
+from src.data.vocab import Vocabulary
 from src.models.caption_decoder import CaptionModel, build_caption_model
 from src.training.base_trainer import BaseTrainer
 from src.utils.logging import Tracker, get_logger, make_tracker
 from src.utils.seed import set_seed
 
-HF_TRAIN, HF_TEST = "Multimodal-Fatima/CUB_train", "Multimodal-Fatima/CUB_test"
-IMAGENET_MEAN, IMAGENET_STD = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
-
-PAD, SOS, EOS, UNK = (
-    "<pad>",
-    "<sos>",
-    "<eos>",
-    "<unk>",
-)  # same special tokens as src/data/vocab.py
-_WORD = re.compile(r"[a-z]+(?:'[a-z]+)?")
-
-
-# ---------------------------------------------------------------- vocabulary
-
-
-def tokenize(text: str) -> list[str]:
-    """lowercase words; punctuation and digits are dropped"""
-    return _WORD.findall(text.lower())
-
-
-def split_description(description: str) -> list[str]:
-    """CUB `description` holds the ten captions separated by newlines"""
-    return [line.strip() for line in description.splitlines() if line.strip()]
-
-
-class CaptionVocab:
-    def __init__(self, itos: Sequence[str]):
-        self.itos = list(itos)
-        self.stoi = {w: i for i, w in enumerate(self.itos)}
-        self.pad_idx, self.bos_idx = self.stoi[PAD], self.stoi[SOS]
-        self.eos_idx, self.unk_idx = self.stoi[EOS], self.stoi[UNK]
-
-    @classmethod
-    def build(cls, captions: Sequence[str], min_freq: int = 3) -> CaptionVocab:
-        counts = Counter(w for c in captions for w in tokenize(c))
-        words = sorted(
-            (w for w, n in counts.items() if n >= min_freq),
-            key=lambda w: (-counts[w], w),
-        )
-        return cls([PAD, SOS, EOS, UNK] + words)
-
-    def __len__(self) -> int:
-        return len(self.itos)
-
-    def encode(self, caption: str, max_len: int = 30) -> list[int]:
-        """<sos> w1..wk <eos>, at most max_len words"""
-        ids = [self.stoi.get(w, self.unk_idx) for w in tokenize(caption)[:max_len]]
-        return [self.bos_idx] + ids + [self.eos_idx]
-
-    def decode(self, ids: Sequence[int]) -> str:
-        skip = {self.pad_idx, self.bos_idx}
-        out = []
-        for i in ids:
-            if i == self.eos_idx:
-                break
-            if i not in skip:
-                out.append(self.itos[i])
-        return " ".join(out)
-
-    def save(self, path) -> None:
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-        Path(path).write_text(json.dumps({"itos": self.itos}), encoding="utf-8")
-
-    @classmethod
-    def load(cls, path) -> CaptionVocab:
-        return cls(json.loads(Path(path).read_text(encoding="utf-8"))["itos"])
-
-
 # ---------------------------------------------------------------------- data
 
 
-@dataclass
-class CaptionSplit:
-    """images[i] -> PIL image, captions[i] -> list of reference strings"""
-
-    images: Sequence
-    captions: list[list[str]]
-
-    def __len__(self) -> int:
-        return len(self.captions)
-
-
-class _HFImages:
-    """lazy view over a subset of a Hugging Face split; decodes on access"""
-
-    def __init__(self, hf, indices: Sequence[int]):
-        self.hf, self.indices = hf, [int(i) for i in indices]
-
-    def __len__(self) -> int:
-        return len(self.indices)
-
-    def __getitem__(self, i: int):
-        return self.hf[self.indices[i]]["image"].convert("RGB")
+def load_train_captions(data: CUBData, processed_dir: str | None) -> list[list[str]]:
+    """Cleaned captions per row of data.train_hf; reuses prepare-data's file when present."""
+    cached = Path(processed_dir) / "captions_train.json" if processed_dir else None
+    if cached is not None and cached.exists():
+        captions = load_captions(cached)
+        if len(captions) == len(data.train_hf):
+            return captions
+    return extract_captions(data.train_hf)
 
 
-def _train_val_indices(
-    labels: np.ndarray, val_fraction: float, seed: int, processed_dir: str | None
-) -> tuple[list[int], list[int]]:
-    if processed_dir:
-        path = Path(processed_dir) / "splits.json"
-        if path.exists():
-            s = json.loads(path.read_text())
-            if s.get("seed") == seed and s.get("val_fraction") == val_fraction:
-                return list(s["train_idx"]), list(s["val_idx"])
-    from sklearn.model_selection import train_test_split
+def make_collate(pad_id: int, key: str):
+    """Ahmed's caption_collate, returned as the dict BaseTrainer expects.
+    key: "feats" for cached features, "image" for images."""
 
-    tr, va = train_test_split(
-        np.arange(len(labels)),
-        test_size=val_fraction,
-        stratify=labels,
-        random_state=seed,
-    )
-    return sorted(tr.tolist()), sorted(va.tolist())
-
-
-def load_caption_data(
-    cache_dir: str | None = None,
-    val_fraction: float = 0.15,
-    seed: int = 42,
-    processed_dir: str | None = "data/processed",
-    with_test: bool = False,
-) -> dict[str, CaptionSplit]:
-    """train / val (stratified from the official train set) and optionally test"""
-    from datasets import load_dataset
-
-    train_hf = load_dataset(HF_TRAIN, split="train", cache_dir=cache_dir)
-    meta = train_hf.remove_columns("image")
-    labels = np.asarray(meta["label"])
-    caps = [split_description(d) for d in meta["description"]]
-    tr, va = _train_val_indices(labels, val_fraction, seed, processed_dir)
-    out = {
-        "train": CaptionSplit(_HFImages(train_hf, tr), [caps[i] for i in tr]),
-        "val": CaptionSplit(_HFImages(train_hf, va), [caps[i] for i in va]),
-    }
-    if with_test:
-        test_hf = load_dataset(HF_TEST, split="test", cache_dir=cache_dir)
-        test_caps = [
-            split_description(d) for d in test_hf.remove_columns("image")["description"]
-        ]
-        out["test"] = CaptionSplit(_HFImages(test_hf, range(len(test_hf))), test_caps)
-    return out
-
-
-def build_image_transform(image_size: int = 224):
-    from torchvision import transforms as T
-
-    return T.Compose(
-        [
-            T.Resize(int(round(image_size * 256 / 224))),
-            T.CenterCrop(image_size),
-            T.ToTensor(),
-            T.Normalize(IMAGENET_MEAN, IMAGENET_STD),
-        ]
-    )
-
-
-class ImageDataset(Dataset):
-    def __init__(self, images: Sequence, transform):
-        self.images, self.transform = images, transform
-
-    def __len__(self) -> int:
-        return len(self.images)
-
-    def __getitem__(self, i: int) -> dict:
-        return {"image": self.transform(self.images[i]), "index": i}
-
-
-class CaptionPairs(Dataset):
-    """
-    One item per (image, caption) pair. The image side comes from `source`:
-    a float tensor of cached features (n, N, E) or an ImageDataset.
-    """
-
-    def __init__(
-        self,
-        source,
-        captions: list[list[str]],
-        vocab: CaptionVocab,
-        captions_per_image: int = 10,
-        max_len: int = 30,
-    ):
-        self.source = source
-        self.items = [
-            (i, torch.tensor(vocab.encode(c, max_len)))
-            for i, refs in enumerate(captions)
-            for c in refs[:captions_per_image]
-        ]
-
-    def __len__(self) -> int:
-        return len(self.items)
-
-    def __getitem__(self, k: int) -> dict:
-        i, cap = self.items[k]
-        if torch.is_tensor(self.source):
-            return {"feats": self.source[i], "caption": cap, "index": i}
-        return {"image": self.source[i]["image"], "caption": cap, "index": i}
-
-
-def make_collate(pad_idx: int):
-    def collate(batch: list[dict]) -> dict:
-        out = {
-            "caption": torch.nn.utils.rnn.pad_sequence(
-                [b["caption"] for b in batch], batch_first=True, padding_value=pad_idx
-            ),
-            "index": torch.tensor([b["index"] for b in batch]),
-        }
-        key = "feats" if "feats" in batch[0] else "image"
-        out[key] = torch.stack([b[key] for b in batch])
-        return out
+    def collate(batch) -> dict:
+        images, captions, lengths, mask = caption_collate(batch, pad_id)
+        return {key: images, "caption": captions, "length": lengths, "mask": mask}
 
     return collate
 
@@ -281,22 +93,16 @@ def encoder_tag(cfg: Config) -> str:
 @torch.no_grad()
 def extract_features(
     model: CaptionModel,
-    images: Sequence,
-    image_size: int,
+    dataset: CUBDataset,
     batch_size: int = 64,
     num_workers: int = 2,
     device: str | None = None,
     desc: str = "features",
 ) -> torch.Tensor:
-    """run the frozen encoder once over `images` -> float16 tensor (n, N, E)"""
+    """run the frozen encoder once over `dataset` -> float16 tensor (n, N, E)"""
     device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
     model.encoder.to(device).eval()
-    loader = DataLoader(
-        ImageDataset(images, build_image_transform(image_size)),
-        batch_size=batch_size,
-        shuffle=False,
-        num_workers=num_workers,
-    )
+    loader = DataLoader(dataset, batch_size=batch_size, shuffle=False, num_workers=num_workers)
     chunks = []
     for batch in tqdm(loader, desc=desc, leave=False):
         with torch.autocast(device_type=device.type, enabled=device.type == "cuda"):
@@ -305,17 +111,17 @@ def extract_features(
 
 
 def cached_features(
-    model: CaptionModel, split: CaptionSplit, path: Path, cfg: Config, desc: str
+    model: CaptionModel, data: CUBData, indices: np.ndarray, path: Path, cfg: Config, desc: str
 ) -> torch.Tensor:
+    """features for data.train_hf rows `indices` (in that order), cached at `path`"""
     if path.exists():
         feats = torch.load(path, map_location="cpu")
-        if feats.size(0) == len(split):
+        if feats.size(0) == len(indices):
             get_logger().info(f"loaded cached features {path} {tuple(feats.shape)}")
             return feats
     d = cfg.data
-    feats = extract_features(
-        model, split.images, d.image_size, d.batch_size, d.num_workers, desc=desc
-    )
+    dataset = CUBDataset(data.train_hf, data.train_labels, indices, build_eval_transform(d.image_size))
+    feats = extract_features(model, dataset, d.batch_size, d.num_workers, desc=desc)
     path.parent.mkdir(parents=True, exist_ok=True)
     torch.save(feats, path)
     get_logger().info(f"cached features to {path} {tuple(feats.shape)}")
@@ -334,7 +140,7 @@ class CaptionTrainer(BaseTrainer):
         model: CaptionModel,
         train_loader,
         val_loader,
-        vocab: CaptionVocab,
+        vocab: Vocabulary,
         tracker=None,
         device=None,
     ):
@@ -364,11 +170,11 @@ class CaptionTrainer(BaseTrainer):
             caps, images=batch.get("image"), feats=batch.get("feats")
         )
         targets = caps[:, 1:]
-        mask = targets != self.vocab.pad_idx
+        mask = targets != self.vocab.pad_id
         ce = F.cross_entropy(
             logits.float().reshape(-1, logits.size(-1)),
             targets.reshape(-1),
-            ignore_index=self.vocab.pad_idx,
+            ignore_index=self.vocab.pad_id,
         )
         # doubly stochastic attention: each region should get ~1 unit of attention
         # over the caption (padding steps excluded)
@@ -405,8 +211,8 @@ class CaptionTrainer(BaseTrainer):
             self.model,
             images=b.get("image"),
             feats=b.get("feats"),
-            bos_idx=self.vocab.bos_idx,
-            eos_idx=self.vocab.eos_idx,
+            bos_idx=self.vocab.sos_id,
+            eos_idx=self.vocab.eos_id,
             method="greedy",
             max_len=int(self.cfg.data.get("max_caption_len", 30)),
         )
@@ -419,29 +225,26 @@ class CaptionTrainer(BaseTrainer):
 
 def run_captioning(
     cfg: Config,
-    data: dict[str, CaptionSplit] | None = None,
+    data: CUBData | None = None,
+    captions: list[list[str]] | None = None,
     tracker: Tracker | None = None,
 ) -> dict:
+    """data: from load_cub (loaded from the config when None);
+    captions: cleaned captions per row of data.train_hf (extracted when None)."""
     set_seed(cfg.seed)
     d = cfg.data
-    data = data or load_caption_data(
-        d.get("cache_dir"),
-        d.val_fraction,
-        cfg.seed,
-        d.get("processed_dir", "data/processed"),
-    )
-    train, val = data["train"], data["val"]
+    if data is None:
+        data = load_cub(d.get("cache_dir"), d.val_fraction, cfg.seed)
+    if captions is None:
+        captions = load_train_captions(data, d.get("processed_dir", "data/processed"))
 
-    vocab = CaptionVocab.build(
-        [c for refs in train.captions for c in refs], int(d.get("min_word_freq", 3))
-    )
+    min_freq = int(d.get("min_word_freq", 3))
+    vocab = Vocabulary.build([c for i in data.train_idx for c in captions[int(i)]], min_freq)
     ckpt_dir = Path(cfg.train.checkpoint_dir)
     vocab.save(ckpt_dir / "vocab.json")
-    get_logger().info(
-        f"vocabulary: {len(vocab)} words (min_word_freq={d.get('min_word_freq', 3)})"
-    )
+    get_logger().info(f"vocabulary: {len(vocab)} words (min_word_freq={min_freq})")
 
-    model = build_caption_model(cfg.model, len(vocab), vocab.pad_idx)
+    model = build_caption_model(cfg.model, len(vocab), vocab.pad_id)
     per_img, max_len = (
         int(d.get("captions_per_image", 10)),
         int(d.get("max_caption_len", 30)),
@@ -452,25 +255,27 @@ def run_captioning(
             Path(d.get("feature_cache_dir", "data/processed/caption_feats")),
             encoder_tag(cfg),
         )
-        train_src = cached_features(
-            model, train, root / f"{tag}_train.pt", cfg, "train features"
+        train_feats = cached_features(
+            model, data, data.train_idx, root / f"{tag}_train.pt", cfg, "train features"
         )
-        val_src = cached_features(
-            model, val, root / f"{tag}_val.pt", cfg, "val features"
+        val_feats = cached_features(
+            model, data, data.val_idx, root / f"{tag}_val.pt", cfg, "val features"
         )
+        transform, key = None, "feats"
         workers = 0  # features are already in memory; workers would only copy them
     else:
-        tf = build_image_transform(d.image_size)
-        train_src, val_src = (
-            ImageDataset(train.images, tf),
-            ImageDataset(val.images, tf),
-        )
+        train_feats = val_feats = None
+        transform, key = build_eval_transform(d.image_size), "image"
         workers = int(d.num_workers)
 
-    collate = make_collate(vocab.pad_idx)
+    def pairs(indices, feats):
+        return CaptionDataset(data.train_hf, indices, captions, vocab, transform,
+                              max_len, per_img, features=feats)
+
+    collate = make_collate(vocab.pad_id, key)
     g = torch.Generator().manual_seed(cfg.seed)
     train_loader = DataLoader(
-        CaptionPairs(train_src, train.captions, vocab, per_img, max_len),
+        pairs(data.train_idx, train_feats),
         batch_size=int(d.batch_size),
         shuffle=True,
         drop_last=True,
@@ -480,7 +285,7 @@ def run_captioning(
         pin_memory=torch.cuda.is_available(),
     )
     val_loader = DataLoader(
-        CaptionPairs(val_src, val.captions, vocab, per_img, max_len),
+        pairs(data.val_idx, val_feats),
         batch_size=int(d.batch_size),
         shuffle=False,
         num_workers=workers,
@@ -521,28 +326,30 @@ if __name__ == "__main__":
     # python -m src.training.caption_trainer   (offline smoke test, no download)
     import tempfile
 
+    from datasets import Dataset, Features, Value
+    from datasets import Image as HFImage
     from PIL import Image
 
     rng = np.random.default_rng(0)
     colours = ["red", "blue", "green", "yellow"]
 
-    def fake_split(n):
-        imgs, caps = [], []
+    def fake_hf(n):
+        """a tiny Hugging Face split shaped like CUB: image, description, label"""
+        imgs, descs, labels = [], [], []
         for i in range(n):
             c = i % len(colours)
             arr = np.zeros((48, 64, 3), np.uint8)
             arr[..., c % 3] = 200
             arr += rng.integers(0, 40, arr.shape, dtype=np.uint8)
             imgs.append(Image.fromarray(arr))
-            caps.append(
-                [
-                    f"a {colours[c]} bird with {colours[c]} wings.",
-                    f"this bird is {colours[c]}.",
-                ]
-            )
-        return CaptionSplit(imgs, caps)
+            descs.append(f"A {colours[c]} bird with {colours[c]} wings.\nThis bird is {colours[c]}.")
+            labels.append(c)
+        feats = Features({"image": HFImage(), "description": Value("string"), "label": Value("int64")})
+        return Dataset.from_dict({"image": imgs, "description": descs, "label": labels}, features=feats)
 
-    data = {"train": fake_split(32), "val": fake_split(8)}
+    hf = fake_hf(40)
+    labels = np.asarray(hf["label"])
+    data = CUBData(hf, hf, labels, labels, np.arange(32), np.arange(32, 40), colours)
 
     with tempfile.TemporaryDirectory() as tmp:
 
@@ -556,6 +363,7 @@ if __name__ == "__main__":
                         "image_size": 64,
                         "batch_size": 8,
                         "num_workers": 0,
+                        "processed_dir": None,
                         "cache_features": cache,
                         "feature_cache_dir": f"{tmp}/feats",
                         "captions_per_image": 10,
@@ -608,24 +416,14 @@ if __name__ == "__main__":
             assert (ck / f).exists(), f
 
         from src.config import load_config
-        from src.decoding import generate
-        from src.models.caption_decoder import load_caption_model
+        from src.models.caption_decoder import load_captioner
 
-        vocab = CaptionVocab.load(ck / "vocab.json")
-        model = load_caption_model(
-            load_config(ck / "config.yaml"), ck / "best.pt", len(vocab), vocab.pad_idx
-        )
-        x = build_image_transform(64)(data["val"].images[0]).unsqueeze(0)
-        for method in ("greedy", "beam"):
-            out = generate(
-                model,
-                images=x,
-                bos_idx=vocab.bos_idx,
-                eos_idx=vocab.eos_idx,
-                method=method,
-                beam_size=3,
-                max_len=12,
-            )[0]
-            assert out["alphas"].shape[0] == len(out["tokens"])
-            print(f"{method:6s}: {vocab.decode(out['tokens'])!r}")
+        model = load_captioner(load_config(ck / "config.yaml"), ck / "best.pt")
+        vocab = Vocabulary.load(ck / "vocab.json")
+        assert model.itos == vocab.itos
+        x = build_eval_transform(64)(hf[32]["image"]).unsqueeze(0)
+        for beam in (1, 3):
+            caps, attn = model.generate(x, beam_size=beam)
+            assert attn[0].shape[0] == len(caps[0].split())
+            print(f"beam {beam}: {caps[0]!r}")
     print("ok")
