@@ -1,6 +1,7 @@
 """
 python -m src.cli prepare-data
 python -m src.cli train   --task classification --config configs/cls_scratch.yaml [--set train.lr=0.0003 ...]
+python -m src.cli train   --task colorization   --config configs/colorization.yaml [--set train.freeze_backbone_epochs=-1 ...]
 python -m src.cli train   --task caption --config configs/caption.yaml [--set model.decoder.hidden_size=1024 ...]
 python -m src.cli eval    --task classification --checkpoint checkpoints/X/best.pt [--split test]
 python -m src.cli eval    --task caption --checkpoint checkpoints/caption/best.pt [--split test] [--beam-size 3]
@@ -97,6 +98,15 @@ def train_cls(args) -> None:
     from src.training.cls_trainer import run_classification
 
     result = run_classification(load_config(args.config, args.set))
+    print({k: v for k, v in result.items() if k != "history"})
+
+
+@handler("train", "colorization")
+def train_color(args) -> None:
+    from src.config import load_config
+    from src.training.color_trainer import run_colorization
+
+    result = run_colorization(load_config(args.config, args.set))
     print({k: v for k, v in result.items() if k != "history"})
 
 
