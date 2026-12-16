@@ -526,10 +526,16 @@ Download them into `checkpoints/` and use the paths in the commands above.
 
 ### Caption data utilities
 
-`src/data/caption_utils.py` extracts and normalizes the ten captions stored in each CUB `description` field. `CaptionDataset` in `src/data/caption_dataset.py` expands each image into image-caption pairs and returns `(image, caption_ids, length)`; pass an image transform and a `Vocabulary` built from the training captions. `caption_collate` pads captions and returns `(images, captions, lengths, mask)`. `caption_statistics` reports corpus size, vocabulary size, and caption length distribution.
+- `src/data/caption_utils.py` splits and cleans the ten captions stored in each CUB `description` field. `extract_captions(hf_split)` returns one list of cleaned captions per image; `prepare-data` saves it as `data/processed/captions_{train,test}.json`.
+- `src/data/vocab.py`: `Vocabulary.build(captions, min_frequency=3)` with `<pad>`, `<sos>`, `<eos>`, `<unk>` (IDs 0 to 3), `encode(caption, max_len)`, `decode(ids)`, and `save`/`load` as `{"itos": [...]}`, the format the captioning model loads.
+- `src/data/caption_dataset.py`: `CaptionDataset(hf, indices, captions, vocab, transform, max_len=30)` gives one item per image-caption pair as `(image, caption_ids, length)`. Images are decoded one at a time; `captions` is the per-row list from `extract_captions` or `load_captions`.
+- `src/data/collate.py`: `caption_collate` pads a batch and returns `(images, captions, lengths, mask)`.
+- `src/data/caption_stats.py`: counts, caption length distribution (percentiles and histogram) and vocabulary size, for the report.
 
-After creating `data/processed/captions_train.json`, inspect the corpus with:
+After `python -m src.cli prepare-data`, inspect the corpus with:
 
 ```bash
 python -m src.data.caption_stats data/processed/captions_train.json --out data/processed/caption_stats.json
 ```
+
+Each module has a smoke test on fake data: `python -m src.data.vocab`, `src.data.caption_dataset`, `src.data.collate`.
