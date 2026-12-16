@@ -49,6 +49,3 @@ Thumbs.db
 *.key
 
 CLAUDE.md
-# Source package directory shares the name of the ignored dataset cache
-!src/data/
-!src/data/**
