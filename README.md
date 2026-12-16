@@ -523,3 +523,13 @@ Download them into `checkpoints/` and use the paths in the commands above.
 - To reproduce a result, use the same config file and seed (section 7.6).
 
 ---
+
+### Caption data utilities
+
+`src/data/caption_utils.py` extracts and normalizes the ten captions stored in each CUB `description` field. `CaptionDataset` in `src/data/caption_dataset.py` expands each image into image-caption pairs and returns `(image, caption_ids, length)`; pass an image transform and a `Vocabulary` built from the training captions. `caption_collate` pads captions and returns `(images, captions, lengths, mask)`. `caption_statistics` reports corpus size, vocabulary size, and caption length distribution.
+
+After creating `data/processed/captions_train.json`, inspect the corpus with:
+
+```bash
+python -m src.data.caption_stats data/processed/captions_train.json --out data/processed/caption_stats.json
+```
