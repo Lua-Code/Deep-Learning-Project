@@ -8,6 +8,7 @@ L1-type losses are used instead of MSE because MSE averages plausible colors
 into gray/sepia; L1 picks the median and keeps outputs more saturated.
 """
 from __future__ import annotations
+
 import torch
 import torch.nn.functional as F
 from torch import nn

@@ -19,7 +19,7 @@ Colorization trainer: shared encoder + U-Net decoder, L -> ab in Lab space.
 - Tracking: MLflow through the shared Tracker (tracking.*).
 """
 from __future__ import annotations
-from typing import Optional
+
 import torch
 
 from src.config import Config
@@ -93,9 +93,9 @@ class ColorizationTrainer(BaseTrainer):
                       self.cfg.model.encoder.name, extra={"val_loss": self.best, "task": "colorization"})
 
 
-def run_colorization(cfg: Config, data: Optional[CUBData] = None,
-                     tracker: Optional[Tracker] = None) -> dict:
-    set_seed(cfg.seed, bool(cfg.get("deterministic", False)))
+def run_colorization(cfg: Config, data: CUBData | None = None,
+                     tracker: Tracker | None = None) -> dict:
+    set_seed(cfg.seed)
     d = cfg.data
     data = data or load_cub(d.cache_dir, d.val_fraction, cfg.seed)
     ds = build_color_datasets(data, d)
@@ -120,8 +120,10 @@ if __name__ == "__main__":
     # python -m src.training.color_trainer
     import tempfile
     from pathlib import Path
+
     import numpy as np
     from PIL import Image
+
     from src.config import load_config
 
     rng = np.random.default_rng(0)
