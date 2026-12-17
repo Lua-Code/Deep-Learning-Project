@@ -1,6 +1,8 @@
 
 from __future__ import annotations
-from typing import TYPE_CHECKING, Optional, Sequence
+
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
@@ -88,7 +90,7 @@ def build_color_eval_transform(image_size: int = 224):
 
 class ColorizationDataset(Dataset):
 
-    def __init__(self, images, indices: Optional[Sequence[int]], transform):
+    def __init__(self, images, indices: Sequence[int] | None, transform):
         self.images = images
         self.indices = list(range(len(images))) if indices is None else list(indices)
         self.transform = transform
@@ -107,7 +109,7 @@ class ColorizationDataset(Dataset):
         return {"L": L, "ab": ab, "index": int(self.indices[i])}   # source (HF) row
 
 
-def build_color_datasets(data: "CUBData", d_cfg) -> dict[str, ColorizationDataset]:
+def build_color_datasets(data: CUBData, d_cfg) -> dict[str, ColorizationDataset]:
     """data: from src.data.cub_dataset.load_cub (same split as classification and captioning).
     d_cfg: the `data` section of configs/colorization.yaml"""
     aug = d_cfg.aug
