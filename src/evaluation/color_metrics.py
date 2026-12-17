@@ -4,7 +4,8 @@ Inputs: predicted and reference RGB image batches [B, 3, H, W].
 Outputs: per-image MAE, PSNR in dB and SSIM scores.
 
 Aggregates are *means of per-image metrics*, not metrics of a stitched batch.
-For identical images, PSNR is +inf (mathematically correct).
+MSE is floored at MSE_EPS, so PSNR is capped at 100 dB for identical images
+(instead of +inf, which would make the whole mean infinite).
 """
 from __future__ import annotations
 
@@ -14,9 +15,11 @@ from collections.abc import Mapping
 import torch
 from skimage.metrics import structural_similarity
 
+MSE_EPS = 1e-10   # PSNR cap: -10 * log10(1e-10) = 100 dB
+
 METRIC_DESCRIPTIONS = {
     "mae": "Mean absolute RGB error on [0, 1] (lower is better)",
-    "psnr": "Mean per-image peak signal-to-noise ratio in dB (higher is better)",
+    "psnr": "Mean per-image peak signal-to-noise ratio in dB, capped at 100 (higher is better)",
     "ssim": "Mean per-image structural similarity (higher is better)",
 }
 
@@ -43,7 +46,7 @@ def per_image_metrics(pred_rgb: torch.Tensor, target_rgb: torch.Tensor) -> dict[
     squared = (pred - target).square().flatten(1)
     mae = absolute.mean(1).cpu().tolist()
     mse = squared.mean(1).cpu().tolist()
-    psnr = [math.inf if x == 0 else -10.0 * math.log10(x) for x in mse]
+    psnr = [-10.0 * math.log10(max(x, MSE_EPS)) for x in mse]
 
     p_np = pred.permute(0, 2, 3, 1).cpu().numpy()
     t_np = target.permute(0, 2, 3, 1).cpu().numpy()
@@ -61,7 +64,7 @@ def per_image_metrics(pred_rgb: torch.Tensor, target_rgb: torch.Tensor) -> dict[
 
 
 def summarize_metrics(per_image: Mapping[str, list[float]]) -> dict[str, float]:
-    """Unweighted image-wise mean; PSNR can be +inf for perfect predictions."""
+    """Unweighted image-wise mean."""
     out = {}
     for name in METRIC_DESCRIPTIONS:
         values = per_image[name]

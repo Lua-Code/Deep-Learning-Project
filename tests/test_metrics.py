@@ -9,7 +9,7 @@ def test_identical_images():
     x = torch.full((2, 3, 16, 16), 0.5)
     m = compute_color_metrics(x, x)
     assert m["mae"] == 0
-    assert math.isinf(m["psnr"])
+    assert m["psnr"] == pytest.approx(100.0)  # capped, not inf
     assert m["ssim"] == pytest.approx(1.0, abs=1e-6)
 
 
