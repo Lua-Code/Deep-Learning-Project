@@ -64,6 +64,7 @@ def run_search(
     trial_epochs: int,
     backend: str,
     out_dir: Path,
+    tag: str = "",
 ) -> list[dict]:
     log = get_logger()
     out = out_dir / method
@@ -79,7 +80,7 @@ def run_search(
         cfg = base_cfg.override(
             {
                 **params,
-                "experiment": f"tune_{method}_{i:02d}",
+                "experiment": f"tune_{tag + '_' if tag else ''}{method}_{i:02d}",
                 "train.epochs": trial_epochs,
                 "train.checkpoint_dir": str(trial_dir),
                 "train.resume": False,
@@ -156,6 +157,7 @@ def run_tuning(
     methods: Sequence[str] = METHODS,
     out_dir: str = "outputs/tuning",
     backend: str | None = None,
+    tag: str = "",
 ) -> dict:
     log = get_logger()
     out = Path(out_dir)
@@ -173,7 +175,7 @@ def run_tuning(
 
     for m in methods:
         run_search(
-            m, plans[m], base_cfg, data, int(search["trial_epochs"]), backend, out
+            m, plans[m], base_cfg, data, int(search["trial_epochs"]), backend, out, tag
         )
 
     results = {
