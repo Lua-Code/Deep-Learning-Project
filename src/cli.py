@@ -7,7 +7,7 @@ python -m src.cli eval    --task classification --checkpoint checkpoints/X/best.
 python -m src.cli eval    --task caption --checkpoint checkpoints/caption/best.pt [--split test] [--beam-size 3]
 python -m src.cli predict --task classification --checkpoint checkpoints/X/best.pt --image bird.jpg [--cam out.png]
 python -m src.cli gradcam --task classification --checkpoint checkpoints/X/best.pt [--n 8]
-python -m src.cli tune    --task classification [--search configs/tuning/cls_search.yaml] [--methods grid random]
+python -m src.cli tune    --task classification [--model scratch|transfer] [--search configs/tuning/X.yaml] [--methods grid random]
 """
 
 from __future__ import annotations
@@ -20,6 +20,10 @@ from pathlib import Path
 TASKS = ("classification", "colorization", "caption")
 HANDLERS: dict[str, dict[str, Callable]] = {
     c: {} for c in ("train", "eval", "predict", "gradcam", "tune")
+}
+TUNE_SEARCH = {
+    "scratch": "configs/tuning/cls_search.yaml",
+    "transfer": "configs/tuning/cls_transfer_search.yaml",
 }
 
 
@@ -215,9 +219,10 @@ def tune_cls(args) -> None:
     from src.config import load_config
     from src.training.tuning import load_search, run_tuning
 
-    search = load_search(args.search)
+    search = load_search(args.search or TUNE_SEARCH[args.model])
     base_cfg = load_config(search["base_config"], args.set)
-    out = run_tuning(search, base_cfg, args.methods, args.out_dir)
+    out_dir = args.out_dir or f"outputs/tuning/{args.model}"
+    out = run_tuning(search, base_cfg, args.methods, out_dir, tag=args.model)
     print("\n" + out["summary"].drop(columns="best_params").to_string(index=False))
     sets = " ".join(f"'{k}={json.dumps(v)}'" for k, v in out["best_params"].items())
     print(
@@ -287,11 +292,21 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--out-dir", default=None)
 
     sp = with_task(sub.add_parser("tune", help="grid + random search, compared"))
-    sp.add_argument("--search", default="configs/tuning/cls_search.yaml")
+    sp.add_argument(
+        "--model",
+        choices=tuple(TUNE_SEARCH),
+        default="scratch",
+        help="which classifier to tune (picks the default search file)",
+    )
+    sp.add_argument(
+        "--search", default=None, help="search yaml; default: the one for --model"
+    )
     sp.add_argument(
         "--methods", nargs="+", choices=("grid", "random"), default=["grid", "random"]
     )
-    sp.add_argument("--out-dir", default="outputs/tuning")
+    sp.add_argument(
+        "--out-dir", default=None, help="default: outputs/tuning/<model>"
+    )
     sp.add_argument("--set", nargs="+", default=[], metavar="KEY=VALUE")
     return p
 
