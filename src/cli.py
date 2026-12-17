@@ -117,6 +117,12 @@ def train_color(args) -> None:
     print({k: v for k, v in result.items() if k != "history"})
 
 
+@handler("eval", "colorization")
+def eval_color(args) -> None:
+    from src.evaluation.color_eval import run_color_eval
+    run_color_eval(args)
+
+
 @handler("train", "caption")
 def train_caption(args) -> None:
     from src.config import load_config
