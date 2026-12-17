@@ -95,7 +95,7 @@ class ColorizationTrainer(BaseTrainer):
 
 def run_colorization(cfg: Config, data: Optional[CUBData] = None,
                      tracker: Optional[Tracker] = None) -> dict:
-    set_seed(cfg.seed)
+    set_seed(cfg.seed, bool(cfg.get("deterministic", False)))
     d = cfg.data
     data = data or load_cub(d.cache_dir, d.val_fraction, cfg.seed)
     ds = build_color_datasets(data, d)

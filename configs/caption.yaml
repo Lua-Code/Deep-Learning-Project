@@ -1,13 +1,9 @@
+base: base.yaml
 experiment: caption_attn_lstm_resnet50
-seed: 42
 
 data:
-  cache_dir: null                 # Hugging Face cache (null = default HF_HOME)
   processed_dir: data/processed   # reuses captions_train.json from prepare-data when present
-  val_fraction: 0.15
-  image_size: 224                 # 224 -> 7x7 = 49 attention regions
   batch_size: 64
-  num_workers: 2
   cache_features: true            # run the frozen encoder once, train on stored features
   feature_cache_dir: data/processed/caption_feats
   captions_per_image: 10          # (image, caption) pairs per image per epoch
@@ -39,13 +35,6 @@ train:
   attention_reg: 1.0              # doubly stochastic attention penalty
   scheduler: cosine
   warmup_epochs: 1
-  amp: true
   grad_clip: 5.0
   early_stopping_patience: 5      # on val_ce
   checkpoint_dir: checkpoints/caption   # team convention: checkpoints/<task>/best.pt
-  resume: false
-
-tracking:
-  backend: mlflow
-  project: pixels-to-language
-  tracking_uri: null

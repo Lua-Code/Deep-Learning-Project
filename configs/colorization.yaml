@@ -1,12 +1,8 @@
+base: base.yaml
 experiment: colorization_unet_resnet50
-seed: 42
 
 data:
-  cache_dir: null                 # Hugging Face cache (null = default HF_HOME)
-  val_fraction: 0.15              # same stratified split as classification
-  image_size: 224                 # must be divisible by 32
   batch_size: 32
-  num_workers: 2
   aug:                            # applied to the color image, before the Lab conversion
     crop_scale: [0.6, 1.0]
     hflip: 0.5
@@ -36,14 +32,7 @@ train:
   weight_decay: 0.0001
   scheduler: cosine
   warmup_epochs: 1
-  amp: true
   grad_clip: 1.0
   early_stopping_patience: 6      # on val_loss
   freeze_backbone_epochs: 3       # -1 = frozen all run, 0 = fine-tune from the start, k = frozen for k epochs
   checkpoint_dir: checkpoints/colorization   # team convention: checkpoints/<task>/best.pt
-  resume: false
-
-tracking:
-  backend: mlflow
-  project: pixels-to-language
-  tracking_uri: null

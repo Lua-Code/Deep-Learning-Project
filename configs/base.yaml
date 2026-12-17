@@ -1,0 +1,23 @@
+# Shared defaults for every task config.
+# A task config starts with `base: base.yaml` (path relative to that config's
+# folder) and only lists what it changes; keys are deep-merged over this file.
+# seed and data.val_fraction decide the train/val split, so keep them here so
+# every task trains and evaluates on the same split.
+
+seed: 42
+deterministic: false              # true = bit-exact reruns (slower: disables cuDNN benchmark)
+
+data:
+  cache_dir: null                 # Hugging Face cache (null = default HF_HOME); Colab Drive or Kaggle path
+  val_fraction: 0.15              # stratified split shared by all tasks
+  image_size: 224                 # divisible by 32; 224 -> 7x7 feature map
+  num_workers: 2
+
+train:
+  amp: true
+  resume: false
+
+tracking:
+  backend: mlflow
+  project: pixels-to-language
+  tracking_uri: null

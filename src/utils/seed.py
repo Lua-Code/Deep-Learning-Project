@@ -26,3 +26,8 @@ def seed_worker(worker_id: int) -> None:
     s = torch.initial_seed() % 2**32
     np.random.seed(s)
     random.seed(s)
+
+
+def make_generator(seed: int) -> torch.Generator:
+    # pass to DataLoader(generator=...) so the shuffle order depends only on the seed
+    return torch.Generator().manual_seed(seed)

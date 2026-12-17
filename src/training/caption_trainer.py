@@ -41,7 +41,7 @@ from src.data.vocab import Vocabulary
 from src.models.caption_decoder import CaptionModel, build_caption_model
 from src.training.base_trainer import BaseTrainer
 from src.utils.logging import Tracker, get_logger, make_tracker
-from src.utils.seed import set_seed
+from src.utils.seed import make_generator, seed_worker, set_seed
 
 # ---------------------------------------------------------------------- data
 
@@ -231,7 +231,7 @@ def run_captioning(
 ) -> dict:
     """data: from load_cub (loaded from the config when None);
     captions: cleaned captions per row of data.train_hf (extracted when None)."""
-    set_seed(cfg.seed)
+    set_seed(cfg.seed, bool(cfg.get("deterministic", False)))
     d = cfg.data
     if data is None:
         data = load_cub(d.get("cache_dir"), d.val_fraction, cfg.seed)
@@ -273,7 +273,7 @@ def run_captioning(
                               max_len, per_img, features=feats)
 
     collate = make_collate(vocab.pad_id, key)
-    g = torch.Generator().manual_seed(cfg.seed)
+    g = make_generator(cfg.seed)
     train_loader = DataLoader(
         pairs(data.train_idx, train_feats),
         batch_size=int(d.batch_size),
@@ -282,6 +282,7 @@ def run_captioning(
         num_workers=workers,
         collate_fn=collate,
         generator=g,
+        worker_init_fn=seed_worker,
         pin_memory=torch.cuda.is_available(),
     )
     val_loader = DataLoader(
