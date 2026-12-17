@@ -139,7 +139,8 @@ project/
 │   ├── colorization.yaml
 │   ├── caption.yaml
 │   └── tuning/
-│       └── cls_search.yaml     # grid / random search spaces
+│       ├── cls_search.yaml     # grid / random search spaces (scratch CNN)
+│       └── cls_transfer_search.yaml  # grid / random search spaces (transfer ResNet-50)
 ├── data/                       # gitignored
 │   ├── raw/                    # optional Hugging Face cache
 │   └── processed/              # cleaned captions, vocab, split indices, cached features
@@ -163,7 +164,7 @@ project/
 │   │   ├── cls_trainer.py
 │   │   ├── color_trainer.py
 │   │   ├── caption_trainer.py
-│   │   └── tuning.py           # grid + random (+ Optuna)
+│   │   └── tuning.py           # grid + random search
 │   ├── evaluation/
 │   │   ├── cls_metrics.py
 │   │   ├── color_metrics.py
@@ -240,7 +241,6 @@ Enable **Internet** and select a **T4 GPU** in the notebook settings, then clone
 | Data | `datasets`, `pillow`, `numpy`, `pandas`, `scikit-learn` |
 | Visualization | `matplotlib`, `seaborn` |
 | Tracking | `mlflow` <or `wandb`> |
-| Tuning | `scikit-learn`, `optuna` (optional) |
 | Metrics | `scikit-image`, `nltk`/`sacrebleu`, `rouge-score` |
 | Explainability | `grad-cam` (or the in-repo implementation) |
 | Config and utilities | `pyyaml`, `tqdm` |
@@ -260,10 +260,10 @@ export HF_HOME=/path/to/cache
 $env:HF_HOME = "D:\hf_cache"
 ```
 
-Build the processed artifacts (cleaned captions, vocabulary, split indices):
+Build the processed files (cleaned captions and split indices) in `data/processed/`:
 
 ```bash
-python -m src.cli prepare-data
+python -m src.cli prepare-data [--cache-dir DIR] [--out-dir data/processed] [--val-fraction 0.15] [--seed 42]
 ```
 
 Quick data check (prints class, split and sample information):
@@ -275,7 +275,7 @@ python -m src.data.cub_dataset
 Run the exploratory analysis (class distribution, image sizes, caption statistics, duplicate/corrupt checks, augmentation examples). Figures are written to `outputs/eda/`:
 
 ```bash
-python -m src.data.eda
+python -m src.data.eda [--cache-dir DIR] [--out-dir outputs/eda] [--full-decode]
 ```
 
 ---
@@ -288,59 +288,63 @@ All tasks are run through `src/cli.py`:
 python -m src.cli <command> --task <task> [options]
 ```
 
-| Command | Purpose |
-|---|---|
-| `prepare-data` | build cleaned captions, vocab and split indices |
-| `train` | train a model for a task |
-| `eval` | evaluate a checkpoint on validation or test |
-| `predict` | run inference on a single image |
-| `tune` | grid / random hyperparameter search |
-| `gradcam` | generate Grad-CAM visualizations |
+| Command | Purpose | Tasks implemented |
+|---|---|---|
+| `prepare-data` | cache cleaned captions and split indices (no `--task`) | - |
+| `train` | train a model from a config | classification, colorization, caption |
+| `eval` | metrics on val or test | classification, caption |
+| `predict` | top-k prediction for one image | classification |
+| `gradcam` | Grad-CAM on correct and wrong predictions | classification |
+| `tune` | grid + random hyperparameter search, compared | classification |
 
-Tasks: `classification`, `colorization`, `caption`. Run `python -m src.cli --help` or `python -m src.cli train --help` for the full option list.
+Tasks: `classification`, `colorization`, `caption`. Run `python -m src.cli <command> --help` for every option.
+
+Any config value can be overridden from the command line with `--set KEY=VALUE` (`train` and `tune`), for example `--set train.lr=0.0003 data.batch_size=64`.
 
 ### 7.1 Classification
 
-Train the scratch baseline:
+Train the scratch baseline or the transfer model (pretrained ResNet-50):
 
 ```bash
 python -m src.cli train --task classification --config configs/cls_scratch.yaml
-```
-
-Train with transfer learning:
-
-```bash
 python -m src.cli train --task classification --config configs/cls_transfer.yaml
 ```
 
-Resume an interrupted run:
+Resume an interrupted run. This continues from `last.pt` in the config's `train.checkpoint_dir`:
 
 ```bash
-python -m src.cli train --task classification --config configs/cls_transfer.yaml --resume checkpoints/<run>/last.pt
+python -m src.cli train --task classification --config configs/cls_transfer.yaml --set train.resume=true
 ```
 
-Evaluate on the test set:
+Evaluate on the test set (or `--split val`). The config defaults to the `config.yaml` saved next to the checkpoint. Results go to `outputs/eval/<experiment>_<split>/` unless `--out-dir` is given:
 
 ```bash
-python -m src.cli eval --task classification --config configs/cls_transfer.yaml --checkpoint checkpoints/<run>/best.pt --split test
+python -m src.cli eval --task classification --checkpoint checkpoints/cls_transfer_resnet50/best.pt --split test
 ```
 
-Predict a single image (prints the top-5 species with probabilities):
+Predict a single image. This prints the top-k species with probabilities, and `--cam` also saves a Grad-CAM overlay:
 
 ```bash
-python -m src.cli predict --task classification --checkpoint checkpoints/<run>/best.pt --image path/to/bird.jpg
+python -m src.cli predict --task classification --checkpoint checkpoints/cls_transfer_resnet50/best.pt --image path/to/bird.jpg [--topk 5] [--cam outputs/cam.png]
 ```
 
 ### 7.2 Hyperparameter tuning
 
+`--model` chooses which classifier to tune. Each model has its own search space and output folder:
+
 ```bash
-python -m src.cli tune --task classification --search configs/tuning/cls_search.yaml --methods grid random
+python -m src.cli tune --task classification --model scratch    # default; configs/tuning/cls_search.yaml -> outputs/tuning/scratch/
+python -m src.cli tune --task classification --model transfer   # configs/tuning/cls_transfer_search.yaml -> outputs/tuning/transfer/
 ```
+
+Both grid and random search run by default. Pass `--methods grid` or `--methods random` to run only one. Other options are `--search FILE` (a custom search space), `--out-dir DIR` and `--set KEY=VALUE`. A rerun skips trials already saved in the output folder, so an interrupted search picks up where it stopped. When it finishes, the command prints the `train` command that retrains with the best parameters.
 
 ### 7.3 Grad-CAM
 
+Saves `gradcam_correct.png` and `gradcam_wrong.png` to `outputs/gradcam/<experiment>_<split>/` unless `--out-dir` is given:
+
 ```bash
-python -m src.cli gradcam --task classification --checkpoint checkpoints/cls_scratch/best.pt --n 16 --out-dir outputs/gradcam
+python -m src.cli gradcam --task classification --checkpoint checkpoints/cls_scratch/best.pt [--split test] [--n 8] [--seed 0] [--out-dir DIR]
 ```
 
 ### 7.4 Colorization (Milestone 2)
@@ -386,9 +390,10 @@ Full test-set evaluation requires trained checkpoints. Results are pending compl
 
 ```bash
 python -m src.cli train --task caption --config configs/caption.yaml
-python -m src.cli eval --task caption --config configs/caption.yaml --checkpoint checkpoints/<run>/best.pt --split test
-python -m src.cli predict --task caption --checkpoint checkpoints/<run>/best.pt --image path/to/bird.jpg --beam-size 3
+python -m src.cli eval --task caption --checkpoint checkpoints/caption/best.pt [--split test] [--beam-size 3] [--out-dir results]
 ```
+
+If `--beam-size` is not given, it uses `decode.beam_width` from the config, or 3. `predict` for captioning is not implemented yet.
 
 ### 7.6 Recommended order to reproduce everything
 
@@ -397,8 +402,14 @@ python -m src.cli prepare-data
 python -m src.data.eda
 python -m src.cli train --task classification --config configs/cls_scratch.yaml
 python -m src.cli train --task classification --config configs/cls_transfer.yaml
-python -m src.cli tune --task classification --search configs/tuning/cls_search.yaml --methods grid random
-python -m src.cli gradcam --task classification --checkpoint checkpoints/cls_scratch/best.pt 
+python -m src.cli tune --task classification --model scratch
+python -m src.cli tune --task classification --model transfer
+python -m src.cli eval --task classification --checkpoint checkpoints/cls_scratch/best.pt
+python -m src.cli eval --task classification --checkpoint checkpoints/cls_transfer_resnet50/best.pt
+python -m src.cli gradcam --task classification --checkpoint checkpoints/cls_scratch/best.pt
+python -m src.cli gradcam --task classification --checkpoint checkpoints/cls_transfer_resnet50/best.pt
+python -m src.cli train --task caption --config configs/caption.yaml
+python -m src.cli eval --task caption --checkpoint checkpoints/caption/best.pt
 ```
 
 ---
@@ -455,11 +466,10 @@ Runs are grouped by experiment name (`classification`, `tuning`, `colorization`,
 
 ## 10. Hyperparameter tuning
 
-- **Tuned parameters:** <learning rate, weight decay, batch size, augmentation strength>.
+- **Tuned parameters:** scratch: learning rate, weight decay, random-crop scale. Transfer: learning rate, backbone LR multiplier, weight decay.
 - **Methods:** grid search and random search with matching budgets (same number of trials and epochs).
-- **Comparison:** best validation score reached, number of trials, and total time for each method. Results are in `outputs/tuning/` and section 13.
-- **Search spaces:** `configs/tuning/cls_search.yaml`.
-- Optuna is optional and <used / not used>.
+- **Comparison:** best validation score reached, number of trials, and total time for each method. Results are in `outputs/tuning/scratch/` and `outputs/tuning/transfer/` (`comparison.csv`, `best_params.json`, per-method `results.json`) and section 13.
+- **Search spaces:** `configs/tuning/cls_search.yaml` (scratch) and `configs/tuning/cls_transfer_search.yaml` (transfer).
 
 ---
 

@@ -73,12 +73,35 @@ def parse_overrides(items: Sequence[str]) -> dict:
     return out
 
 
+def _deep_merge(base: Mapping[str, Any], top: Mapping[str, Any]) -> dict:
+    out = copy.deepcopy(dict(base))
+    for key, value in top.items():
+        if isinstance(value, Mapping) and isinstance(out.get(key), Mapping):
+            out[key] = _deep_merge(out[key], value)
+        else:
+            out[key] = copy.deepcopy(value)
+    return out
+
+
+def _read_with_bases(path: Path, seen: tuple[Path, ...] = ()) -> dict:
+    # A config may name a parent with `base: <file>` (relative to its own folder);
+    # its keys are deep-merged over the parent's. Chains are allowed, cycles are not.
+    path = path.resolve()
+    if path in seen:
+        raise ValueError(f"config inheritance cycle: {' -> '.join(map(str, seen + (path,)))}")
+    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    parent = raw.pop("base", None)
+    if parent is None:
+        return raw
+    return _deep_merge(_read_with_bases(path.parent / parent, seen + (path,)), raw)
+
+
 def load_config(
     path: str | Path, overrides: Sequence[str] | Mapping[str, Any] | None = None
 ) -> Config:
 
-    raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-    cfg = Config(raw)
+    # merged before overrides, so --set can target keys that live only in base.yaml
+    cfg = Config(_read_with_bases(Path(path)))
     if overrides:
         if not isinstance(overrides, Mapping):
             overrides = parse_overrides(overrides)
@@ -103,4 +126,6 @@ if __name__ == "__main__":
         cfg.override({"train.lrr": 1})
     except KeyError as e:
         print("typo caught:", e)
+    assert cfg.seed == 42 and cfg.tracking.backend == "mlflow"  # inherited from base.yaml
+    assert "base" not in cfg
     print(cfg.experiment, cfg.model.encoder.name, "ok")
