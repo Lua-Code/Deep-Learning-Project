@@ -83,7 +83,7 @@ class ClassificationTrainer(BaseTrainer):
 def run_classification(
     cfg: Config, data: CUBData | None = None, tracker: Tracker | None = None
 ) -> dict:
-    set_seed(cfg.seed)
+    set_seed(cfg.seed, bool(cfg.get("deterministic", False)))
     d, aug = cfg.data, cfg.data.aug
     data = data or load_cub(d.cache_dir, d.val_fraction, cfg.seed)
 

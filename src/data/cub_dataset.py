@@ -114,9 +114,9 @@ def make_loader(
     drop_last: bool = False,
     seed: int = 42,
 ) -> DataLoader:
-    from src.utils.seed import seed_worker
+    from src.utils.seed import make_generator, seed_worker
 
-    generator = torch.Generator().manual_seed(seed) if shuffle else None
+    generator = make_generator(seed) if shuffle else None
     return DataLoader(
         dataset,
         batch_size=batch_size,
