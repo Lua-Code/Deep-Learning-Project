@@ -1,4 +1,4 @@
-# From Pixels to Language
+code docs/JANA_INTEGRATION.md# From Pixels to Language
 
 **CSE 485 / CSE 488: Deep Learning, Final Project**
 Ain Shams University, Faculty of Engineering
@@ -190,7 +190,7 @@ Requirements: Python <3.10+>, an NVIDIA GPU is recommended (a free Colab/Kaggle 
 
 ```bash
 git clone https://github.com/Lua-Code/Deep-Learning-Project
-cd project
+cd Deep-Learning-Project
 
 # create and activate a virtual environment
 python -m venv .venv
@@ -334,23 +334,53 @@ python -m src.cli predict --task classification --checkpoint checkpoints/<run>/b
 ### 7.2 Hyperparameter tuning
 
 ```bash
-python -m src.cli tune --task classification --method grid
-python -m src.cli tune --task classification --method random
+python -m src.cli tune --task classification --search configs/tuning/cls_search.yaml --methods grid random
 ```
 
 ### 7.3 Grad-CAM
 
 ```bash
-python -m src.cli gradcam --task classification --checkpoint checkpoints/<run>/best.pt --split test --num-images 16 --out outputs/gradcam
+python -m src.cli gradcam --task classification --checkpoint checkpoints/cls_scratch/best.pt --n 16 --out-dir outputs/gradcam
 ```
 
 ### 7.4 Colorization (Milestone 2)
 
+The colorization model receives the lightness channel (L) and predicts the chrominance channels (ab). The predicted channels are combined with L and converted to RGB for evaluation.
+
+**Training**
+
 ```bash
 python -m src.cli train --task colorization --config configs/colorization.yaml
-python -m src.cli eval --task colorization --config configs/colorization.yaml --checkpoint checkpoints/<run>/best.pt --split test
-python -m src.cli predict --task colorization --checkpoint checkpoints/<run>/best.pt --image path/to/bird.jpg --out outputs/colorized.png
 ```
+
+**Evaluation**
+
+```bash
+python -m src.cli eval --task colorization --config configs/colorization.yaml --checkpoint checkpoints/colorization/best.pt --split test
+```
+
+Evaluation produces:
+
+- `results/colorization.json`: aggregate PSNR, MAE and SSIM.
+- `results/colorization_per_image.json`: individual image metrics.
+- `outputs/colorization/`: grayscale, predicted and ground-truth comparison grids.
+
+Metrics and visualization artifacts are logged to the configured experiment tracker.
+
+**Automated testing**
+
+```bash
+python -m pip install pytest
+python -m pytest tests/test_metrics.py tests/test_datasets.py tests/test_models.py tests/test_color_eval.py -v
+```
+
+The automated tests do not require trained checkpoints.
+
+**Analysis**
+
+The notebook `notebooks/colorization_analysis.ipynb` analyzes metric distributions, failure-case candidates and frozen versus fine-tuned encoder performance.
+
+Full test-set evaluation requires trained checkpoints. Results are pending completion of training.
 
 ### 7.5 Captioning (Milestone 2)
 
@@ -367,8 +397,7 @@ python -m src.cli prepare-data
 python -m src.data.eda
 python -m src.cli train --task classification --config configs/cls_scratch.yaml
 python -m src.cli train --task classification --config configs/cls_transfer.yaml
-python -m src.cli tune --task classification --method grid
-python -m src.cli tune --task classification --method random
+python -m src.cli tune --task classification --search configs/tuning/cls_search.yaml --methods grid random
 python -m src.cli gradcam --task classification --checkpoint checkpoints/cls_scratch/best.pt 
 ```
 
@@ -474,12 +503,16 @@ Colorization metrics are computed in RGB [0, 1] after converting the prediction 
 | Grid search | 12 | 0.694 | 28.5 |
 | Random search | 12 | 0.685 | 28.5 |
 
-### 13.3 Colorization (TBA)
+### 13.3 Colorization
 
-| Backbone | PSNR | MAE | SSIM |
+| Encoder strategy | PSNR (dB) ↑ | MAE ↓ | SSIM ↑ |
 |---|---|---|---|
-| <Scratch encoder> | TBA | TBA | TBA |
-| <Pretrained encoder> | TBA | TBA | TBA |
+| Frozen encoder | Pending | Pending | Pending |
+| Fine-tuned encoder | Pending | Pending | Pending |
+
+Both models will be evaluated on the same official test split using identical preprocessing and RGB-based evaluation metrics.
+
+Results are pending completion of model training.
 
 ### 13.4 Captioning (TBA)
 
