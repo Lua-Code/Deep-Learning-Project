@@ -1,0 +1,21 @@
+{
+  "experiment": "colorization_unet_resnet50",
+  "split": "test",
+  "checkpoint": "checkpoints/colorization/best.pt",
+  "n_images": 5794,
+  "metrics": {
+    "mae": 0.04434480544688899,
+    "psnr": 24.40047876529474,
+    "ssim": 0.9301080510128272
+  },
+  "metric_descriptions": {
+    "mae": "Mean absolute RGB error on [0, 1] (lower is better)",
+    "psnr": "Mean per-image peak signal-to-noise ratio in dB, capped at 100 (higher is better)",
+    "ssim": "Mean per-image structural similarity (higher is better)"
+  },
+  "figures": {
+    "first_batch": "results\\finetuned\\figures\\colorization_unet_resnet50_test_grid.png",
+    "worst": "results\\finetuned\\figures\\colorization_unet_resnet50_test_worst_grid.png"
+  },
+  "note": "Metric averages are image-wise in RGB [0,1]; PSNR is capped at 100 dB (MSE floored at 1e-10)."
+}

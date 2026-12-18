@@ -11,6 +11,8 @@ python -m src.cli predict --task caption --checkpoint checkpoints/caption/best.p
 python -m src.cli predict --task all --image bird.jpg [--cls-checkpoint ...] [--color-checkpoint ...] [--caption-checkpoint ...]
 python -m src.cli gradcam --task classification --checkpoint checkpoints/X/best.pt [--n 8]
 python -m src.cli tune    --task classification [--model scratch|transfer] [--search configs/tuning/X.yaml] [--methods grid random]
+python -m src.cli benchmark --task caption [--model Salesforce/blip-image-captioning-base] [--prompt "this bird has"]
+python -m src.cli benchmark --task classification [--model openai/clip-vit-base-patch32]
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ from pathlib import Path
 
 TASKS = ("classification", "colorization", "caption")
 HANDLERS: dict[str, dict[str, Callable]] = {
-    c: {} for c in ("train", "eval", "predict", "gradcam", "tune")
+    c: {} for c in ("train", "eval", "predict", "gradcam", "tune", "benchmark")
 }
 TUNE_SEARCH = {
     "scratch": "configs/tuning/cls_search.yaml",
@@ -359,6 +361,28 @@ def predict_all(args) -> None:
     print(f"saved {json_path}")
 
 
+BENCHMARK_MODELS = {
+    "caption": "Salesforce/blip-image-captioning-base",
+    "classification": "openai/clip-vit-base-patch32",
+}
+
+
+@handler("benchmark", "caption")
+def benchmark_caption(args) -> None:
+    from src.evaluation.benchmark import run_caption_benchmark
+
+    args.model = args.model or BENCHMARK_MODELS["caption"]
+    run_caption_benchmark(args)
+
+
+@handler("benchmark", "classification")
+def benchmark_cls(args) -> None:
+    from src.evaluation.benchmark import run_cls_benchmark
+
+    args.model = args.model or BENCHMARK_MODELS["classification"]
+    run_cls_benchmark(args)
+
+
 @handler("tune", "classification")
 def tune_cls(args) -> None:
     from src.config import load_config
@@ -451,6 +475,15 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--n", type=int, default=8)
     sp.add_argument("--seed", type=int, default=0)
     sp.add_argument("--out-dir", default=None)
+
+    sp = with_task(
+        sub.add_parser("benchmark", help="zero-shot open-source baselines (BLIP / CLIP) on our test split")
+    )
+    sp.add_argument("--model", default=None, help="Hugging Face model id (default per task)")
+    sp.add_argument("--prompt", default=None, help="caption only: BLIP conditional prompt")
+    sp.add_argument("--beam-size", type=int, default=None, help="caption only; default 3")
+    sp.add_argument("--batch-size", type=int, default=32)
+    sp.add_argument("--out-dir", default=None, help="default: results")
 
     sp = with_task(sub.add_parser("tune", help="grid + random search, compared"))
     sp.add_argument(

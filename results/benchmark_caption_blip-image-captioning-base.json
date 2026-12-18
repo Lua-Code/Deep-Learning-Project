@@ -1,0 +1,38 @@
+{
+  "model": "Salesforce/blip-image-captioning-base",
+  "split": "test",
+  "n_images": 5794,
+  "beam_size": 3,
+  "prompt": null,
+  "zero_shot": true,
+  "metrics": {
+    "bleu1": 0.43244894135772066,
+    "bleu2": 0.2545760558547584,
+    "bleu3": 0.14883599805813952,
+    "bleu4": 0.07469632334148524,
+    "rouge_l": 0.3296475225527093
+  },
+  "distinct_captions": 1446,
+  "most_common": [
+    [
+      "a small bird perched on a branch of a tree",
+      541
+    ],
+    [
+      "a bird sitting on a branch",
+      327
+    ],
+    [
+      "a small bird perched on a tree branch",
+      251
+    ],
+    [
+      "a small yellow bird perched on a branch",
+      151
+    ],
+    [
+      "a small bird perched on a branch",
+      104
+    ]
+  ]
+}

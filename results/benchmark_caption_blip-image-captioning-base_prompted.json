@@ -1,0 +1,38 @@
+{
+  "model": "Salesforce/blip-image-captioning-base",
+  "split": "test",
+  "n_images": 5794,
+  "beam_size": 3,
+  "prompt": "this bird has",
+  "zero_shot": true,
+  "metrics": {
+    "bleu1": 0.4535072825141414,
+    "bleu2": 0.3711157846967905,
+    "bleu3": 0.29576985442317005,
+    "bleu4": 0.19584088045834644,
+    "rouge_l": 0.49440535699118
+  },
+  "distinct_captions": 607,
+  "most_common": [
+    [
+      "this bird has brown feathers",
+      744
+    ],
+    [
+      "this bird has black and white feathers",
+      661
+    ],
+    [
+      "this bird has yellow feathers",
+      418
+    ],
+    [
+      "this bird has black feathers",
+      407
+    ],
+    [
+      "this bird has brown and white feathers",
+      168
+    ]
+  ]
+}

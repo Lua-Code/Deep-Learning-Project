@@ -13,7 +13,7 @@ An end-to-end multimodal deep learning system on the CUB-200-2011 bird dataset. 
 | Milestone | Scope | Status |
 |---|---|---|
 | 1 (1 Nov) | EDA, classification, encoder training, tuning, Grad-CAM | Done |
-| 2 (18 Dec) | Colorization and captioning | In progress |
+| 2 (18 Dec) | Colorization and captioning | Done |
 
 ---
 
@@ -66,24 +66,24 @@ An end-to-end multimodal deep learning system on the CUB-200-2011 bird dataset. 
                         └───────┬───────┬─────────┘
                                 │       │        │
                    Classifier   │   U-Net decoder│   Caption decoder
-                   (200 species)│   (colorization)   (LSTM/Transformer)
+                   (200 species)│   (colorization)   (LSTM + attention)
 ```
 
 ### 2.2 Tasks
 
 **Task 1: Classification and encoder training.**
 - A ResNet-style CNN trained **from scratch** as the baseline.
-- **Transfer learning** with pretrained backbones (<ResNet-50 / EfficientNet-B0 / ...>), frozen-head stage then full fine-tuning.
+- **Transfer learning** with an ImageNet-pretrained ResNet-50: the backbone is frozen for the first 3 epochs (head only), then fine-tuned at 0.1× the head learning rate.
 - Hyperparameter tuning with **grid search and random search**, compared.
 - Grad-CAM explanations for correct and wrong predictions.
 
 **Task 2: Colorization.**
 - The trained encoder is the contracting path of a U-Net.
 - Works in **LAB color space**: the model receives L (lightness) and predicts the a and b channels.
-- Loss: <L1 / L1 + perceptual>. Metrics: PSNR, MAE, <SSIM>.
+- Loss: smooth L1 on the normalized ab channels (β = 0.1). Metrics: PSNR, MAE, SSIM.
 
 **Task 3: Captioning.**
-- The encoder is **frozen**; its spatial feature maps feed an autoregressive decoder (<LSTM with attention / Transformer>).
+- The encoder (pretrained ResNet-50) is **frozen**. Its 7×7 spatial feature map feeds an LSTM decoder with soft (additive) attention, trained with teacher forcing and a doubly stochastic attention penalty.
 - Decoding: greedy and beam search. Metrics: BLEU-1..4, ROUGE-L.
 
 ### 2.3 Key design decisions
@@ -103,7 +103,7 @@ An end-to-end multimodal deep learning system on the CUB-200-2011 bird dataset. 
 |---|---|
 | Species | 200 |
 | Total images | 11,788 (about 1.1 GB) |
-| Train / test Splot | 5,994 / 5,794 |
+| Train / test split | 5,994 / 5,794 |
 | Captions per image | 10 (human-written) |
 | Source | Hugging Face: `Multimodal-Fatima/CUB_train`, `Multimodal-Fatima/CUB_test` |
 | Homepage | https://www.vision.caltech.edu/datasets/cub_200_2011/ |
@@ -120,7 +120,7 @@ Fields: `image`, `label`, `description`, `file_name`, `id`.
 
 **Colorization data.** The dataset has no gray/color pairs; they are built on the fly. The original image is the target and its lightness channel is the input.
 
-**Captions.** The `description` string is split into ten captions and cleaned (<list your steps: lowercase, punctuation, typo handling, length cap>). See `src/data/caption_utils.py`.
+**Captions.** The `description` string is split into ten captions and cleaned: Unicode folded to ASCII, lowercased, apostrophes dropped, every other non-alphanumeric character replaced by a space, and whitespace collapsed. Captions are capped at 30 words when encoded, and words seen fewer than 3 times in the training captions map to `<unk>`. See `src/data/caption_utils.py` and `src/data/vocab.py`.
 
 The dataset downloads automatically on first use. It is **not** stored in this repository.
 
@@ -129,36 +129,44 @@ The dataset downloads automatically on first use. It is **not** stored in this r
 ## 4. Repository structure
 
 ```
-project/
+Deep-Learning-Project/
 ├── README.md
 ├── requirements.txt
-├── .gitignore
 ├── configs/
+│   ├── base.yaml               # shared defaults (seed, split, data, tracking); other configs inherit it
 │   ├── cls_scratch.yaml        # scratch CNN classification run
-│   ├── cls_transfer.yaml       # pretrained classification run
+│   ├── cls_transfer.yaml       # pretrained ResNet-50 classification run
 │   ├── colorization.yaml
 │   ├── caption.yaml
 │   └── tuning/
-│       ├── cls_search.yaml     # grid / random search spaces (scratch CNN)
+│       ├── cls_search.yaml           # grid / random search spaces (scratch CNN)
 │       └── cls_transfer_search.yaml  # grid / random search spaces (transfer ResNet-50)
 ├── data/                       # gitignored
-│   ├── raw/                    # optional Hugging Face cache
-│   └── processed/              # cleaned captions, vocab, split indices, cached features
-├── notebooks/                  # experiments only (not part of the final code)
+│   └── processed/              # cleaned captions, vocab, split indices, cached caption features
+├── notebooks/                  # analysis only (not part of the pipeline)
+│   ├── caption_analysis.ipynb
+│   └── colorization_analysis.ipynb
 ├── src/
 │   ├── cli.py                  # command line entry point
-│   ├── config.py               # YAML loading
+│   ├── config.py               # YAML loading, base-config inheritance, --set overrides
+│   ├── decoding.py             # greedy and beam search
 │   ├── data/
 │   │   ├── cub_dataset.py      # loading, label mapping, stratified split, Dataset, DataLoader
 │   │   ├── transforms.py       # train / eval transforms, denormalize
-│   │   ├── caption_utils.py    # caption splitting, cleaning, vocab, tokenizer
-│   │   ├── colorization_dataset.py
-│   │   └── eda.py              # exploratory data analysis
+│   │   ├── eda.py              # exploratory data analysis
+│   │   ├── colorization_dataset.py  # RGB <-> Lab, L/ab dataset
+│   │   ├── caption_utils.py    # caption splitting and cleaning
+│   │   ├── vocab.py            # vocabulary with special tokens
+│   │   ├── caption_dataset.py  # (image, caption, length) pairs
+│   │   ├── collate.py          # padding and masks
+│   │   └── caption_stats.py    # corpus statistics for the report
 │   ├── models/
 │   │   ├── encoders/           # base.py, scratch_cnn.py, pretrained.py, registry.py
 │   │   ├── classifier.py
-│   │   ├── colorizer.py        # U-Net on the encoder
-│   │   └── caption_decoder.py
+│   │   ├── colorizer.py        # U-Net decoder on the encoder
+│   │   ├── attention.py        # additive soft attention
+│   │   └── caption_decoder.py  # attention LSTM decoder
+│   ├── losses/color_loss.py    # L1 / smooth L1 on ab
 │   ├── training/
 │   │   ├── base_trainer.py
 │   │   ├── cls_trainer.py
@@ -167,25 +175,30 @@ project/
 │   │   └── tuning.py           # grid + random search
 │   ├── evaluation/
 │   │   ├── cls_metrics.py
-│   │   ├── color_metrics.py
-│   │   ├── caption_metrics.py
-│   │   └── benchmark.py
+│   │   ├── color_metrics.py    # PSNR, MAE, SSIM
+│   │   ├── color_eval.py       # eval --task colorization
+│   │   ├── caption_metrics.py  # BLEU-1..4, ROUGE-L
+│   │   ├── caption_eval.py     # eval --task caption
+│   │   └── benchmark.py        # zero-shot CLIP / BLIP baselines
 │   ├── visualization/
 │   │   ├── plots.py
-│   │   └── gradcam.py
+│   │   ├── gradcam.py
+│   │   ├── color_visualize.py
+│   │   └── attention_visualize.py
 │   └── utils/                  # seed.py, checkpoint.py, logging.py
-├── outputs/                    # figures and logs (gitignored if large)
-├── checkpoints/                # gitignored; download from the Drive link below
-└── report/                     # LaTeX source and figures
+├── tests/                      # shape and smoke tests (no dataset or GPU needed)
+├── results/                    # <task>.json metrics written by eval
+├── outputs/                    # figures and logs (eval, gradcam, tuning, attention, colorization)
+└── checkpoints/                # gitignored; download from the Drive link below
 ```
 
-Notebooks are used only for trying ideas. All final code is plain Python run through the CLI.
+Notebooks are used only for analysis. All training and evaluation runs through the CLI.
 
 ---
 
 ## 5. Environment setup
 
-Requirements: Python <3.10+>, an NVIDIA GPU is recommended (a free Colab/Kaggle T4 is enough). About 3 GB free disk for the dataset cache.
+Requirements: Python 3.10+ (developed on 3.13), an NVIDIA GPU is recommended (a free Colab/Kaggle T4 is enough). About 3 GB free disk for the dataset cache.
 
 ### 5.1 Local machine
 
@@ -222,7 +235,7 @@ drive.mount("/content/drive")
 ```
 
 ```bash
-!git clone <repo-url>
+!git clone https://github.com/Lua-Code/Deep-Learning-Project
 %cd Deep-Learning-Project
 !pip install -r requirements.txt   # torch and torchvision are preinstalled
 ```
@@ -240,10 +253,10 @@ Enable **Internet** and select a **T4 GPU** in the notebook settings, then clone
 | Deep learning | `torch`, `torchvision`, `timm` |
 | Data | `datasets`, `pillow`, `numpy`, `pandas`, `scikit-learn` |
 | Visualization | `matplotlib`, `seaborn` |
-| Tracking | `mlflow` <or `wandb`> |
-| Metrics | `scikit-image`, `nltk`/`sacrebleu`, `rouge-score` |
-| Explainability | `grad-cam` (or the in-repo implementation) |
-| Config and utilities | `pyyaml`, `tqdm` |
+| Tracking | `mlflow` (`wandb` also supported via `tracking.backend`) |
+| Metrics | `scikit-image` (SSIM), `nltk` (BLEU), ROUGE-L implemented in-repo |
+| Explainability | in-repo Grad-CAM (`src/visualization/gradcam.py`) |
+| Config, utilities, tests | `pyyaml`, `tqdm`, `pytest` |
 
 Full pinned versions are in `requirements.txt`.
 
@@ -292,10 +305,11 @@ python -m src.cli <command> --task <task> [options]
 |---|---|---|
 | `prepare-data` | cache cleaned captions and split indices (no `--task`) | - |
 | `train` | train a model from a config | classification, colorization, caption |
-| `eval` | metrics on val or test | classification, caption |
-| `predict` | top-k prediction for one image | classification |
+| `eval` | metrics on val or test | classification, colorization, caption |
+| `predict` | run one image through a model | classification, colorization, caption, `all` |
 | `gradcam` | Grad-CAM on correct and wrong predictions | classification |
 | `tune` | grid + random hyperparameter search, compared | classification |
+| `benchmark` | zero-shot open-source baselines (CLIP, BLIP) on our test split and metrics | classification, caption |
 
 Tasks: `classification`, `colorization`, `caption`. Run `python -m src.cli <command> --help` for every option.
 
@@ -394,8 +408,6 @@ The automated tests do not require trained checkpoints.
 
 The notebook `notebooks/colorization_analysis.ipynb` analyzes metric distributions, failure-case candidates and frozen versus fine-tuned encoder performance.
 
-Full test-set evaluation requires trained checkpoints. Results are pending completion of training.
-
 ### 7.5 Captioning (Milestone 2)
 
 ```bash
@@ -403,9 +415,35 @@ python -m src.cli train --task caption --config configs/caption.yaml
 python -m src.cli eval --task caption --checkpoint checkpoints/caption/best.pt [--split test] [--beam-size 3] [--out-dir results]
 ```
 
-If `--beam-size` is not given, it uses `decode.beam_width` from the config, or 3. `predict` for captioning is not implemented yet.
+If `--beam-size` is not given, it uses `decode.beam_width` from the config, or 3.
 
-### 7.6 Recommended order to reproduce everything
+Evaluation writes `results/caption.json` (corpus metrics) and `results/caption_predictions.json` (per-image caption and sentence scores), plus attention figures for the 4 best and 4 worst images by BLEU-4 in `outputs/attention/<experiment>_<split>/`. `notebooks/caption_analysis.ipynb` analyzes good and bad examples and links caption errors to classification errors.
+
+### 7.6 Predict on one image
+
+```bash
+python -m src.cli predict --task colorization --checkpoint checkpoints/colorization/best.pt --image bird.jpg [--out outputs/predict/bird_color.png]
+python -m src.cli predict --task caption --checkpoint checkpoints/caption/best.pt --image bird.jpg [--beam-size 3]
+
+# all three models at once: top-k species, caption and colorized image (saved with a JSON summary in outputs/predict/)
+python -m src.cli predict --task all --image bird.jpg
+```
+
+`--task all` uses `checkpoints/cls_transfer_resnet50/best.pt`, `checkpoints/colorization/best.pt` and `checkpoints/caption/best.pt` by default. Override them with `--cls-checkpoint`, `--color-checkpoint` and `--caption-checkpoint`.
+
+### 7.7 Benchmarks
+
+Zero-shot baselines on the same 5,794 test images, scored with the same code as `eval`. Model weights download from Hugging Face on first use:
+
+```bash
+python -m src.cli benchmark --task classification                      # CLIP ViT-B/32 -> results/benchmark_cls_clip-vit-base-patch32.json
+python -m src.cli benchmark --task caption                             # BLIP base     -> results/benchmark_caption_blip-image-captioning-base.json
+python -m src.cli benchmark --task caption --prompt "this bird has"    # BLIP prompted -> ..._prompted.json
+```
+
+`--model` takes any compatible Hugging Face id. `--beam-size` (default 3) and `--batch-size` are also available. Results are in section 13.6.
+
+### 7.8 Recommended order to reproduce everything
 
 ```bash
 python -m src.cli prepare-data
@@ -418,8 +456,13 @@ python -m src.cli eval --task classification --checkpoint checkpoints/cls_scratc
 python -m src.cli eval --task classification --checkpoint checkpoints/cls_transfer_resnet50/best.pt
 python -m src.cli gradcam --task classification --checkpoint checkpoints/cls_scratch/best.pt
 python -m src.cli gradcam --task classification --checkpoint checkpoints/cls_transfer_resnet50/best.pt
+python -m src.cli train --task colorization --config configs/colorization.yaml
+python -m src.cli train --task colorization --config configs/colorization.yaml --set train.freeze_backbone_epochs=-1 train.checkpoint_dir=checkpoints/colorization_frozen experiment=colorization_frozen
+python -m src.cli eval --task colorization --checkpoint checkpoints/colorization/best.pt --out-dir results/finetuned
+python -m src.cli eval --task colorization --checkpoint checkpoints/colorization_frozen/best.pt --out-dir results/frozen
 python -m src.cli train --task caption --config configs/caption.yaml
 python -m src.cli eval --task caption --checkpoint checkpoints/caption/best.pt
+python -m pytest tests -v
 ```
 
 ---
@@ -428,41 +471,51 @@ python -m src.cli eval --task caption --checkpoint checkpoints/caption/best.pt
 
 Every run is described by a YAML file in `configs/`. Command line options override values in the file.
 
+Each task config starts with `base: base.yaml` and lists only what it changes. Keys are deep-merged over `configs/base.yaml`, which holds the shared seed, validation split, image size and tracking settings, so every task trains and evaluates on the same split.
+
 Example (`configs/cls_transfer.yaml`):
 
 ```yaml
-seed: 42
+base: base.yaml
+experiment: cls_transfer_resnet50
+
 data:
-  val_fraction: 0.15
-  image_size: 224
   batch_size: 32
-  num_workers: 2
-  cache_dir: null
+  aug:
+    crop_scale: [0.5, 1.0]
+    rotation: 10
+    brightness: 0.2
+    contrast: 0.2
+    saturation: 0.1
+
 model:
-  encoder: resnet50          # scratch_cnn | resnet50 | efficientnet_b0 | ...
-  pretrained: true
-  dropout: 0.3
+  encoder:
+    name: resnet50
+    pretrained: true
+  head:
+    dropout: 0.3
+
 train:
   epochs: 30
+  optimizer: adamw
   lr: 0.001
-  backbone_lr_factor: 0.1
-  weight_decay: 0.0001
+  weight_decay: 0.01
   label_smoothing: 0.1
-  freeze_epochs: 3
-  amp: true
-  early_stopping_patience: 7
-tracking:
-  backend: mlflow
-  experiment: classification
+  scheduler: cosine
+  warmup_epochs: 2
+  early_stopping_patience: 8
+  freeze_backbone_epochs: 3     # head only for 3 epochs, then fine-tune the backbone
+  backbone_lr_mult: 0.1         # backbone lr = lr * 0.1
+  checkpoint_dir: checkpoints/cls_transfer_resnet50
 ```
 
-<Replace with your real keys.>
+The resolved config is saved as `config.yaml` next to each checkpoint, and `eval` / `predict` read it from there by default.
 
 ---
 
 ## 9. Experiment tracking
 
-Tool: **<MLflow / Weights & Biases>**. Every run logs hyperparameters, train/validation loss and metric curves, and checkpoint references.
+Tool: **MLflow** (set `tracking.backend: wandb` to use Weights & Biases instead). Every run logs hyperparameters, train/validation loss and metric curves, and checkpoint references.
 
 ```bash
 # MLflow
@@ -470,7 +523,7 @@ mlflow ui --port 5000
 # then open http://localhost:5000
 ```
 
-Runs are grouped by experiment name (`classification`, `tuning`, `colorization`, `caption`). Each run name encodes the encoder and key hyperparameters so any run can be compared against the others. Exports and screenshots are in `outputs/tracking/` and in the report.
+All runs are logged to the `pixels-to-language` MLflow experiment (local store `mlflow.db` / `mlruns/`). Each run is named after its config's `experiment` (for example `cls_transfer_resnet50`, `colorization_unet_resnet50`, `caption_attn_lstm_resnet50`), and eval runs add an `_eval_<split>` suffix, so runs can be filtered and compared in the UI. Screenshots are in the report.
 
 ---
 
@@ -498,7 +551,7 @@ Grad-CAM highlights the image regions that most influenced a prediction. We gene
 | | Confusion matrix | which species get confused with which |
 | Colorization | PSNR | pixel-level fidelity in RGB (higher is better) |
 | | MAE | mean absolute error in RGB |
-| | SSIM <optional> | structural similarity |
+| | SSIM | structural similarity (luminance, contrast, structure) |
 | Captioning | BLEU-1..4 | n-gram overlap with the reference captions |
 | | ROUGE-L | longest common subsequence overlap |
 
@@ -509,45 +562,76 @@ Colorization metrics are computed in RGB [0, 1] after converting the prediction 
 ## 13. Results
 
 
-### 13.1 Classification (test set)
+### 13.1 Classification (test set, 5,794 images)
 
 | Model | Top-1 | Top-5 | Macro F1 |
 |---|---|---|---|
-| Scratch CNN | 0.54 | 0.77 | 0.53 | 
-| <ResNet-50, transfer> | 0.77 | 0.94 | 0.77 | 
+| Scratch CNN | 0.538 | 0.772 | 0.533 |
+| ResNet-50, transfer | 0.780 | 0.945 | 0.780 |
 
-### 13.2 Tuning comparison (Scratch CNN)
+### 13.2 Tuning comparison (12 trials × 6 epochs per method, validation set)
 
-| Method | Trials | Best val accuracy | Total time |
-|---|---|---|---|
-| Grid search | 12 | 0.694 | 28.5 |
-| Random search | 12 | 0.685 | 28.5 |
+| Model | Method | Best val accuracy | Mean val accuracy | Time to best (min) | Total time (min) |
+|---|---|---|---|---|---|
+| Scratch CNN | Grid search | 0.694 | 0.586 | 26.1 | 28.5 |
+| Scratch CNN | Random search | 0.686 | 0.561 | 21.7 | 28.5 |
+| ResNet-50 transfer | Grid search | 0.671 | 0.465 | 25.7 | 28.0 |
+| ResNet-50 transfer | Random search | 0.732 | 0.418 | 13.8 | 27.4 |
+
+Grid search wins slightly for the scratch CNN. For the transfer model, random search finds a better configuration in about half the time, because it tries learning-rate and backbone-multiplier values off the grid.
 
 ### 13.3 Colorization
 
-| Encoder strategy | PSNR (dB) ↑ | MAE ↓ | SSIM ↑ |
-|---|---|---|---|
-| Frozen encoder | Pending | Pending | Pending |
-| Fine-tuned encoder | Pending | Pending | Pending |
+| Encoder strategy | PSNR (dB) ↑ | MAE ↓ | SSIM ↑ | Median chroma ratio ↑ | Washed-out ↓ |
+|---|---|---|---|---|---|
+| Frozen encoder | 24.32 | 0.0445 | 0.929 | **0.74** | **18.9%** |
+| Fine-tuned encoder (frozen 3 epochs, then fine-tuned) | **24.40** | **0.0443** | **0.930** | 0.72 | 22.0% |
 
-Both models will be evaluated on the same official test split using identical preprocessing and RGB-based evaluation metrics.
+Both use the same U-Net decoder on an ImageNet-pretrained ResNet-50, trained with the same config except `train.freeze_backbone_epochs`. They are evaluated on the official test split (5,794 images) in RGB [0, 1]. Chroma ratio is the predicted / true mean ab saturation per image (images that are almost grey in reality are excluded). Washed-out is the share of images whose ratio falls below 0.5. The two strategies are nearly tied. Fine-tuning gains only 0.08 dB PSNR on average, and it has lower error on just 51% of individual images. The frozen encoder gives slightly more saturated colors, with fewer washed-out images. With a U-Net decoder and skip connections, the frozen ImageNet features are already enough for colorization, so fine-tuning buys little. Both models still under-saturate, the usual result of a regression loss on ab. See `notebooks/colorization_analysis.ipynb` for distributions and failure cases.
 
-Results are pending completion of model training.
+### 13.4 Captioning (test set, 5,794 images, beam size 3)
 
-### 13.4 Captioning (TBA)
+| Decoder | BLEU-1 | BLEU-2 | BLEU-3 | BLEU-4 | ROUGE-L |
+|---|---|---|---|---|---|
+| LSTM + additive attention (frozen ResNet-50) | 0.923 | 0.834 | 0.745 | 0.662 | 0.747 |
 
-| Decoder | BLEU-1 | BLEU-4 | ROUGE-L |
-|---|---|---|---|
-| <LSTM + attention> | TBA | TBA | TBA |
-| <Transformer> | TBA | TBA | TBA |
+Scores are corpus BLEU against all ten references per image. They are high partly because CUB captions follow a few templates, and ten references make generic captions score well. The model produces only 177 distinct captions on the 5,794 test images, and the three most common ("this bird has wings that are brown/black and has a white/yellow belly") cover 45% of predictions. See `notebooks/caption_analysis.ipynb`.
 
 ### 13.5 Final selected models
 
 | Task | Model | Why |
 |---|---|---|
-| Classification | Resnet50 Transfer | Resnet50 is way better as it is already trained on millions of images and its hyperparams are well tuned |
-| Colorization | TBA | TBA |
-| Captioning | TBA | TBA |
+| Classification | ResNet-50, transfer | +24 points top-1 over the scratch CNN: ImageNet pretraining supplies features that 5,994 training images cannot teach from scratch |
+| Colorization | U-Net on ResNet-50, fine-tuned encoder | Marginally best on the three required metrics (+0.08 dB PSNR, lower MAE, higher SSIM). The frozen encoder is a near-equal alternative, with slightly more saturated colors |
+| Captioning | LSTM + attention on frozen ResNet-50 | The only captioner trained; attention gives per-word heatmaps for explanation, and the frozen encoder follows the assignment's requirement |
+
+### 13.6 Benchmarks
+
+**Classification (CUB-200-2011 test set, top-1)**
+
+| Model | Training on CUB | Input | Top-1 | Top-5 | Macro F1 | Source |
+|---|---|---|---|---|---|---|
+| Ours: scratch CNN | full | 224 | 0.538 | 0.772 | 0.533 | this repo |
+| Ours: ResNet-50, transfer | fine-tuned | 224 | 0.780 | 0.945 | 0.780 | this repo |
+| CLIP ViT-B/32, zero-shot | none | 224 | 0.529 | 0.838 | 0.506 | this repo (`benchmark --task classification`) |
+| Bilinear CNN | fine-tuned | 448 | 0.841 | – | – | Lin et al., 2015 (as reported in NTS-Net) |
+| ResNet-50 baseline | fine-tuned | 448 | 0.845 | – | – | reported in Yang et al., 2018 (NTS-Net) |
+| NTS-Net (ResNet-50) | fine-tuned | 448 | 0.875 | – | – | Yang et al., 2018 |
+| TransFG (ViT-B/16) | fine-tuned | 448 | 0.917 | – | – | He et al., 2022 |
+
+The CLIP row was run on our exact test split and metrics, with class names in the prompt "a photo of a {species}, a type of bird." Its 52.9% matches the ~52% published for ViT-B/32. The other published rows use the same official split but are quoted from the papers. Our transfer model is about 6.5 points below the published ResNet-50 baseline. Most of that gap is input resolution: fine-grained methods train at 448×448, which keeps small details such as wing bars and eye rings visible, while we train at 224×224 to fit the T4 budget. Fine-tuning still beats zero-shot CLIP by 25 points top-1, which shows how much task-specific training matters for fine-grained species.
+
+**Captioning (test set, 5,794 images, beam 3, all ten references per image)**
+
+| Model | Training on CUB | BLEU-1 | BLEU-2 | BLEU-3 | BLEU-4 | ROUGE-L | Distinct captions |
+|---|---|---|---|---|---|---|---|
+| Ours: LSTM + attention (frozen ResNet-50) | decoder trained | **0.923** | **0.834** | **0.745** | **0.662** | **0.747** | 177 |
+| BLIP base, zero-shot | none | 0.432 | 0.255 | 0.149 | 0.075 | 0.330 | 1,446 |
+| BLIP base, zero-shot, prompt "this bird has" | none | 0.454 | 0.371 | 0.296 | 0.196 | 0.494 | 607 |
+
+Both BLIP rows use `Salesforce/blip-image-captioning-base`, run through `benchmark --task caption` and scored with exactly the same cleaning, references and BLEU / ROUGE-L code as our model. Unprompted, BLIP writes COCO-style scene captions ("a small bird perched on a branch of a tree"), which share little wording with CUB's part-based references, so its BLEU-4 is 0.075. Starting the caption with "this bird has" more than doubles BLEU-4 (0.196) and lifts ROUGE-L to 0.494, so phrasing explains much of the gap. BLIP still names mostly overall color ("this bird has brown feathers"), not the parts CUB annotators describe.
+
+Our model wins clearly on every n-gram metric because it learned CUB's caption template. The trade-off is diversity: 177 distinct captions against BLIP's 1,446. High BLEU here measures matching the dataset's style more than describing each individual bird.
 
 ---
 
@@ -555,15 +639,17 @@ Results are pending completion of model training.
 
 All trained checkpoints: **https://drive.google.com/drive/folders/154goXbIDzcxHnKMLR9e9KCz1AepWgXgz?usp=sharing**
 
-| File | Task | Description |
-|---|---|---|
-| `cls_scratch_best.pt` | classification | scratch CNN |
-| `cls_transfer_best.pt` | classification | pretrained, fine-tuned |
-| `encoder_backbone.pt` | shared | encoder weights only (no head) |
-| `colorizer_best.pt` | colorization | U-Net |
-| `caption_best.pt` | captioning | decoder (+ vocab) |
+Download the folders into `checkpoints/`, keeping their names. Each folder holds `best.pt` (model state, config and epoch), `config.yaml`, and `history.json` (per-epoch metrics).
 
-Download them into `checkpoints/` and use the paths in the commands above.
+| Folder | Task | Description |
+|---|---|---|
+| `cls_scratch/` | classification | scratch CNN (`backbone_best.pt`: encoder weights only) |
+| `cls_transfer_resnet50/` | classification | pretrained ResNet-50, fine-tuned (`backbone_best.pt`: encoder weights only) |
+| `colorization/` | colorization | U-Net, encoder frozen for 3 epochs then fine-tuned |
+| `colorization_frozen/` | colorization | U-Net, encoder frozen throughout |
+| `caption/` | captioning | attention LSTM decoder (+ `vocab.json`) |
+
+The commands above use these paths, e.g. `checkpoints/colorization/best.pt`.
 
 ---
 
@@ -573,7 +659,7 @@ Download them into `checkpoints/` and use the paths in the commands above.
 - Package versions are pinned in `requirements.txt`.
 - Every run saves its resolved config next to its checkpoint.
 - GPU nondeterminism (cuDNN, mixed precision) can cause small differences between runs.
-- To reproduce a result, use the same config file and seed (section 7.6).
+- To reproduce a result, use the same config file and seed (section 7.8).
 
 ---
 
