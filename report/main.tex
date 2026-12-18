@@ -1,0 +1,78 @@
+% CSE 485 / CSE 488 Deep Learning, Final Project report
+% Build (from report/):  latexmk -pdf main.tex      or:  pdflatex main && bibtex main && pdflatex main && pdflatex main
+%
+% Each section lives in its own file under sections/, so every team member can write
+% and commit their part from their own account.
+% Red [TODO: ...] notes say what to write; grey boxes are figures still to add.
+% Before submitting: search for "TODO" and "placeholder" and set \showtodos to false.
+
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=2.2cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{multirow}
+\usepackage{amsmath}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\tikzset{
+  box/.style={draw,rounded corners=2pt,align=center,font=\footnotesize,minimum height=10mm,inner sep=3pt},
+  enc/.style={box,fill=blue!12}, outb/.style={box,fill=green!12}, arr/.style={-{Stealth[length=2mm]},semithick}}
+\usepackage[hidelinks]{hyperref}
+\usepackage[nameinlink,capitalise]{cleveref}
+
+\graphicspath{{figures/}}
+% every image fits the text width AND at most 45% of the page height, keeping its aspect ratio
+\setkeys{Gin}{width=\linewidth,height=0.45\textheight,keepaspectratio}
+\emergencystretch=3em   % lets paragraphs with long \code{} paths break instead of running into the margin
+% wide table: \fitwidth{\begin{tabular}...\end{tabular}} scales it down to the text width
+\newcommand{\fitwidth}[1]{\resizebox{\linewidth}{!}{#1}}
+\setlist{itemsep=2pt,topsep=4pt}
+\lstset{basicstyle=\ttfamily\small,columns=fullflexible,breaklines=true,frame=single,framerule=0.3pt}
+
+% ---- drafting helpers -------------------------------------------------------
+\newif\ifshowtodos
+\showtodostrue          % \showtodosfalse hides every TODO note for the final PDF
+\newcommand{\todo}[1]{\ifshowtodos{\color{red}\textbf{[TODO:} #1\textbf{]}}\fi}
+% grey box standing in for a figure that is not in figures/ yet
+\newcommand{\placeholder}[2][4cm]{%
+  \fcolorbox{gray}{gray!8}{\parbox[c][#1][c]{0.92\linewidth}{\centering\color{gray!80!black}\small #2}}}
+\newcommand{\code}[1]{\texttt{#1}}
+% ----------------------------------------------------------------------------
+
+\begin{document}
+
+\input{sections/00_title}
+{\small\setlength{\parskip}{-0.6pt}\tableofcontents}
+\newpage
+
+\input{sections/01_introduction}
+\input{sections/02_data}
+\input{sections/03_models}
+\input{sections/04_experiments}
+\input{sections/05_tuning}
+\input{sections/06_tracking}
+\input{sections/07_evaluation}
+\input{sections/08_explainability}
+\input{sections/09_benchmarking}
+\input{sections/10_final_selection}
+\input{sections/11_failures}
+\input{sections/12_contributions}
+
+\bibliographystyle{ieeetr}
+\bibliography{references}
+
+\appendix
+\input{sections/appendix_reproducibility}
+
+\end{document}

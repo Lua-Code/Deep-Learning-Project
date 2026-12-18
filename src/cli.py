@@ -13,6 +13,7 @@ python -m src.cli gradcam --task classification --checkpoint checkpoints/X/best.
 python -m src.cli tune    --task classification [--model scratch|transfer] [--search configs/tuning/X.yaml] [--methods grid random]
 python -m src.cli benchmark --task caption [--model Salesforce/blip-image-captioning-base] [--prompt "this bird has"]
 python -m src.cli benchmark --task classification [--model openai/clip-vit-base-patch32]
+python -m src.cli benchmark --task colorization [--model eccv16|siggraph17|gray]
 python -m src.cli figures [--out-dir outputs/figures]
 """
 
@@ -209,7 +210,7 @@ def gradcam_cls(args) -> None:
 
 
 PREDICT_DEFAULTS = {
-    "classification": "checkpoints/cls_transfer_resnet50/best.pt",
+    "classification": "checkpoints/cls_transfer_tuned/best.pt",
     "colorization": "checkpoints/colorization/best.pt",
     "caption": "checkpoints/caption/best.pt",
 }
@@ -376,6 +377,7 @@ def predict_all(args) -> None:
 BENCHMARK_MODELS = {
     "caption": "Salesforce/blip-image-captioning-base",
     "classification": "openai/clip-vit-base-patch32",
+    "colorization": "siggraph17",
 }
 
 
@@ -393,6 +395,14 @@ def benchmark_cls(args) -> None:
 
     args.model = args.model or BENCHMARK_MODELS["classification"]
     run_cls_benchmark(args)
+
+
+@handler("benchmark", "colorization")
+def benchmark_color(args) -> None:
+    from src.evaluation.benchmark import run_color_benchmark
+
+    args.model = args.model or BENCHMARK_MODELS["colorization"]
+    run_color_benchmark(args)
 
 
 @handler("tune", "classification")
@@ -499,9 +509,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--out-dir", default=None)
 
     sp = with_task(
-        sub.add_parser("benchmark", help="zero-shot open-source baselines (BLIP / CLIP) on our test split")
+        sub.add_parser("benchmark", help="zero-shot open-source baselines (BLIP / CLIP / Zhang et al. colorizers) on our test split")
     )
-    sp.add_argument("--model", default=None, help="Hugging Face model id (default per task)")
+    sp.add_argument("--model", default=None, help="Hugging Face model id; colorization: eccv16, siggraph17 or gray (default per task)")
     sp.add_argument("--prompt", default=None, help="caption only: BLIP conditional prompt")
     sp.add_argument("--beam-size", type=int, default=None, help="caption only; default 3")
     sp.add_argument("--batch-size", type=int, default=32)

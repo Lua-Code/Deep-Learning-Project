@@ -1,0 +1,144 @@
+\section{Models}
+\label{sec:models}
+% Every architecture tried, for every task, with a diagram or description.
+% If you tried something that is not in the final code, it still belongs here (and in Section 11).
+
+\subsection{Shared encoder interface}
+Every encoder returns feature maps at four strides (4, 8, 16, 32), so the classifier, colorizer and captioner accept
+any encoder, and swapping one for another is a config change (\code{model.encoder.name}).
+Classification training saves the encoder alone as \code{backbone\_best.pt}; colorization and captioning load it via
+\code{model.encoder.backbone\_checkpoint}.
+The code uses three design patterns for this. A registry creates encoders by name (factory). A shared trainer base class holds the training loop, and each task fills in its own steps (template method).
+A common tracker interface hides whether MLflow or W\&B is used (strategy).
+
+\begin{table}[H]
+\centering
+\fitwidth{\begin{tabular}{llrr}
+\toprule
+Model & Encoder & Encoder params & Total params \\
+\midrule
+Scratch classifier           & ScratchResNet (ResNet-18 style)        & 11.18\,M & 11.28\,M \\
+Transfer classifier          & ResNet-50 (ImageNet, then CUB)          & 23.51\,M & 23.92\,M \\
+Colorizer                    & Task 1 ResNet-50 + U-Net decoder        & 23.51\,M & 28.90\,M \\
+Captioner                    & Task 1 ResNet-50 (frozen) + attention LSTM & 23.51\,M & 34.92\,M \\
+\bottomrule
+\end{tabular}}
+\caption{Model sizes. The captioner trains only its 11.41\,M decoder parameters.}
+\label{tab:params}
+\end{table}
+
+\subsection{Task 1: classification}
+
+\paragraph{Scratch encoder (baseline).} A ResNet-style CNN trained from random initialization
+(\code{src/models/encoders/scratch\_cnn.py}): a 7$\times$7 stride-2 convolution, BatchNorm, ReLU and max-pool stem,
+then four stages of two residual basic blocks with 64, 128, 256 and 512 channels. Kaiming initialization;
+the last BatchNorm in each block starts at zero so every block starts as an identity mapping.
+Residual connections keep gradients usable in a network of this depth, and starting each block as an identity mapping is meant to make early training stable.
+We kept the network at ResNet-18 size because a larger one would overfit even more on about 5,000 images.
+
+\paragraph{Transfer encoder.} ResNet-50~\cite{he2016resnet} pretrained on ImageNet (via timm~\cite{wightman2019timm}).
+The backbone is frozen for the first 3 epochs (head only), then fine-tuned: at $0.1\times$ the head learning rate in the baseline,
+and at the full head learning rate in the tuned final model (Section~\ref{sec:tuning}).
+Freezing first matters because a randomly initialized head sends large, uninformative gradients into the backbone and can damage the pretrained weights.
+
+\paragraph{Head.} Global average pooling, dropout 0.3, and a linear layer to 200 classes.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=5mm]
+\node[box,text width=16mm] (i) {Image\\3$\times$224$\times$224};
+\node[enc,right=of i,text width=26mm] (e) {Encoder\\4 stages, strides\\4, 8, 16, 32};
+\node[box,right=of e,text width=19mm] (g) {Global average pooling};
+\node[box,right=of g,text width=16mm] (d) {Dropout 0.3};
+\node[box,right=of d,text width=16mm] (f) {Linear\\200};
+\node[outb,right=of f,text width=16mm] (o) {Species};
+\foreach \a/\b in {i/e,e/g,g/d,d/f,f/o} \draw[arr] (\a)--(\b);
+\end{tikzpicture}
+\caption{Classifier.}
+\end{figure}
+
+\subsection{Task 2: colorization}
+A U-Net~\cite{ronneberger2015unet} whose contracting path is the Task 1 encoder (from the tuned transfer classifier). The input is the L channel scaled to [0, 1],
+copied into all three channels and normalized with the ImageNet statistics, so the RGB encoder sees a gray image in the format it was trained on.
+The decoder upsamples through widths 256, 128, 64, 32, 16 with skip connections from the encoder at strides 4, 8 and 16
+(plus L itself at full resolution), and a $\tanh$ head predicts the two normalized ab channels. Loss: smooth L1 ($\beta = 0.1$) on normalized ab.
+We use smooth L1 rather than mean squared error. Squared error pushes the model to the average of all plausible colors, and that average is grayish~\cite{zhang2016colorful}.
+Smooth L1 reduces this effect but does not remove it (Section~\ref{sec:evaluation}). The skip connections carry edges and fine detail that the 7$\times$7 bottleneck has lost.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[st/.style={box,text width=21mm,minimum height=8mm},node distance=4mm and 34mm]
+\node[st] (l) {L, 224$\times$224};
+\node[enc,st,fill=blue!12,below=of l] (e1) {256, stride 4};
+\node[enc,st,fill=blue!12,below=of e1] (e2) {512, stride 8};
+\node[enc,st,fill=blue!12,below=of e2] (e3) {1024, stride 16};
+\node[enc,st,fill=blue!12,below=of e3] (e4) {2048, stride 32};
+\node[st,right=of e3] (d3) {256, stride 16};
+\node[st,right=of e2] (d2) {128, stride 8};
+\node[st,right=of e1] (d1) {64, stride 4};
+\node[st,right=of l] (d0) {32, then 16,\\full size};
+\node[st,right=8mm of d0] (h) {$\tanh$: ab};
+\node[outb,right=8mm of h] (o) {L + ab\\$\rightarrow$ RGB};
+\foreach \a/\b in {l/e1,e1/e2,e2/e3,e3/e4,d3/d2,d2/d1,d1/d0,d0/h,h/o} \draw[arr] (\a)--(\b);
+\draw[arr] (e4.east)-|(d3.south);
+\foreach \a/\b in {e3/d3,e2/d2,e1/d1,l/d0} \draw[arr,dashed] (\a)--node[above,font=\scriptsize]{skip}(\b);
+\node[font=\scriptsize,below=1mm of e4]{encoder (blue)};
+\end{tikzpicture}
+\caption{Colorizer.}
+\end{figure}
+
+Two encoder strategies were trained: frozen for the whole run, and frozen for 3 epochs then fine-tuned at $0.1\times$ the decoder learning rate.
+
+\subsection{Task 3: captioning}
+Show, attend and tell~\cite{xu2015show}: the frozen Task 1 encoder turns the image into a 7$\times$7$\times$2048 map, i.e.\ 49 region vectors.
+At every step an additive (Bahdanau) attention module weighs the regions, and an LSTM takes the attended context and the previous word.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lr}
+\toprule
+Word embedding size & 256 \\
+LSTM hidden size    & 512 \\
+Attention size      & 512 \\
+Dropout             & 0.5 \\
+Vocabulary          & 1,534 \\
+Maximum length      & 30 words \\
+\bottomrule
+\end{tabular}
+\caption{Caption decoder (\code{configs/caption.yaml}).}
+\end{table}
+
+Training uses teacher forcing with cross-entropy plus the doubly stochastic attention penalty (weight 1.0), which pushes
+the model to attend to every region at some point in the caption. Generation is autoregressive, with greedy or beam search
+(beam 3, length penalty 0.7). Because the encoder is frozen, its features are computed once and cached.
+
+
+For region feature $f_i$ and the previous decoder state $h_{t-1}$, the attention weights and the context vector are
+\[
+e_{ti} = v^\top \tanh(W_f f_i + W_h h_{t-1}), \qquad \alpha_{ti} = \frac{\exp(e_{ti})}{\sum_j \exp(e_{tj})}, \qquad z_t = \sum_i \alpha_{ti} f_i .
+\]
+The weights sum to 1 over the 49 regions, so they can be drawn as a heatmap for each word. The context is multiplied by a learned gate, which lets the model rely less on the image for words such as ``and''.
+
+Greedy decoding picks the most likely word at each step and cannot undo a poor early choice. Beam search keeps the three best partial captions and returns the one with the best total score.
+Longer captions collect more negative log-probabilities, so the score is divided by $\mathrm{length}^{0.7}$. Without this, the search would prefer captions that are too short.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=6mm]
+\node[box,text width=12mm] (i) {Image};
+\node[enc,right=of i,text width=20mm] (e) {Frozen encoder};
+\node[box,right=of e,text width=22mm] (r) {49 regions\\(7$\times$7$\times$2048)};
+\node[box,right=of r,text width=18mm] (a) {Attention};
+\node[box,right=of a,text width=16mm] (l) {LSTM\\512};
+\node[outb,right=of l,text width=16mm] (w) {Next word};
+\foreach \a/\b in {i/e,e/r,r/a,a/l,l/w} \draw[arr] (\a)--(\b);
+\draw[arr] (l.north)--++(0,5mm)-|node[above,pos=0.25,font=\scriptsize]{state $h_{t-1}$}(a.north);
+\draw[arr] (w.south)--++(0,-5mm)-|node[below,pos=0.25,font=\scriptsize]{previous word}(l.south);
+\end{tikzpicture}
+\caption{Captioner.}
+\end{figure}
+
+\subsection{Other architectures}
+Our experiment logs contain no other architecture. The alternatives we compared were the scratch CNN against ResNet-50 for classification,
+three sources of encoder weights for Tasks 2 and 3, and a frozen against a fine-tuned encoder for colorization (Section~\ref{sec:experiments}).
+What we would try next is in Section~\ref{sec:failures}.

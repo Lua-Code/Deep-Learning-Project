@@ -4,9 +4,9 @@
   "checkpoint": "checkpoints/colorization/best.pt",
   "n_images": 5794,
   "metrics": {
-    "mae": 0.04457331474487563,
-    "psnr": 24.35107851650424,
-    "ssim": 0.9298135226744803
+    "mae": 0.04453502062092187,
+    "psnr": 24.38739237560574,
+    "ssim": 0.9295575970466852
   },
   "metric_descriptions": {
     "mae": "Mean absolute RGB error on [0, 1] (lower is better)",

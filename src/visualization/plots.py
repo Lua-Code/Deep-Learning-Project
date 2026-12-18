@@ -206,7 +206,8 @@ def plot_metric_bars(
     ax.set_xticks(x)
     ax.set_xticklabels(keys)
     ax.set(ylim=(0, 1.05), title=title)
-    ax.legend(fontsize=8)
+    # below the axes, so it never covers a bar
+    ax.legend(fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.1), ncols=min(len(names), 3))
     _finish(fig, save_path, show)
 
 

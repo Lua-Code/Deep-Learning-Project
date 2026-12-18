@@ -38,3 +38,30 @@ def test_clip_predictions_pick_matching_class():
     top5 = clip_predictions(feats, text, hf, batch_size=4)
     assert top5.shape == (6, 5)
     assert top5[:, 0].tolist() == list(range(6))
+
+
+def test_color_benchmark_models_match_our_interface():
+    from src.models.zhang_colorizers import build_benchmark_colorizer
+
+    L = torch.rand(1, 1, 64, 64)
+    with torch.inference_mode():
+        for name in ("eccv16", "siggraph17"):
+            ab = build_benchmark_colorizer(name, pretrained=False)(L)
+            assert ab.shape == (1, 2, 64, 64)
+        assert ab.abs().max() <= 1   # siggraph17 ends in tanh, so normalized ab stays in [-1, 1]
+        assert build_benchmark_colorizer("gray")(L).abs().sum() == 0
+
+
+def test_chroma_summary_ignores_near_gray_images():
+    from src.evaluation.benchmark import chroma_summary
+
+    rows = [
+        {"pred_chroma": 0.04, "true_chroma": 0.10},
+        {"pred_chroma": 0.08, "true_chroma": 0.10},
+        {"pred_chroma": 0.10, "true_chroma": 0.10},
+        {"pred_chroma": 0.10, "true_chroma": 0.01},   # nearly gray photo
+    ]
+    s = chroma_summary(rows)
+    assert s["n_colorful"] == 3
+    assert abs(s["chroma_ratio_median"] - 0.8) < 1e-9
+    assert abs(s["washed_out_share"] - 1 / 3) < 1e-9

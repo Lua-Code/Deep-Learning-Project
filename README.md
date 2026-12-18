@@ -73,12 +73,12 @@ An end-to-end multimodal deep learning system on the CUB-200-2011 bird dataset. 
 
 **Task 1: Classification and encoder training.**
 - A ResNet-style CNN trained **from scratch** as the baseline.
-- **Transfer learning** with an ImageNet-pretrained ResNet-50: the backbone is frozen for the first 3 epochs (head only), then fine-tuned at 0.1× the head learning rate.
-- Hyperparameter tuning with **grid search and random search**, compared.
+- **Transfer learning** with an ImageNet-pretrained ResNet-50: the backbone is frozen for the first 3 epochs (head only), then fine-tuned. The baseline uses 0.1× the head learning rate for the backbone; the tuned final model uses the full rate.
+- Hyperparameter tuning with **grid search and random search**, compared, and both models retrained with the best parameters found.
 - Grad-CAM explanations for correct and wrong predictions.
 
 **Task 2: Colorization.**
-- The Task 1 encoder (the ResNet-50 fine-tuned on CUB, loaded from `checkpoints/cls_transfer_resnet50/backbone_best.pt`) is the contracting path of a U-Net.
+- The Task 1 encoder (the tuned ResNet-50 fine-tuned on CUB, loaded from `checkpoints/cls_transfer_tuned/backbone_best.pt`) is the contracting path of a U-Net.
 - Works in **LAB color space**: the model receives L (lightness) and predicts the a and b channels.
 - Loss: smooth L1 on the normalized ab channels (β = 0.1). Metrics: PSNR, MAE, SSIM.
 
@@ -136,7 +136,8 @@ Deep-Learning-Project/
 ├── configs/
 │   ├── base.yaml               # shared defaults (seed, split, data, tracking); other configs inherit it
 │   ├── cls_scratch.yaml        # scratch CNN classification run
-│   ├── cls_transfer.yaml       # pretrained ResNet-50 classification run
+│   ├── cls_transfer.yaml       # pretrained ResNet-50 classification run (baseline)
+│   ├── cls_transfer_tuned.yaml # same with the best tuned parameters (final classifier, shared encoder)
 │   ├── colorization.yaml
 │   ├── caption.yaml
 │   └── tuning/
@@ -180,7 +181,7 @@ Deep-Learning-Project/
 │   │   ├── color_eval.py       # eval --task colorization
 │   │   ├── caption_metrics.py  # BLEU-1..4, ROUGE-L
 │   │   ├── caption_eval.py     # eval --task caption
-│   │   └── benchmark.py        # zero-shot CLIP / BLIP baselines
+│   │   └── benchmark.py        # zero-shot CLIP / BLIP / Zhang et al. colorizer baselines
 │   ├── visualization/
 │   │   ├── plots.py
 │   │   ├── gradcam.py
@@ -320,7 +321,7 @@ python -m src.cli <command> --task <task> [options]
 | `predict` | run one image through a model | classification, colorization, caption, `all` |
 | `gradcam` | Grad-CAM on correct and wrong predictions | classification |
 | `tune` | grid + random hyperparameter search, compared | classification |
-| `benchmark` | zero-shot open-source baselines (CLIP, BLIP) on our test split and metrics | classification, caption |
+| `benchmark` | zero-shot open-source baselines (CLIP, BLIP, Zhang et al. colorizers) on our test split and metrics | classification, colorization, caption |
 | `figures` | report figures from saved runs: training curves, confusion matrices, test metrics, tuning (no `--task`) | - |
 
 Tasks: `classification`, `colorization`, `caption`. Run `python -m src.cli <command> --help` for every option.
@@ -329,11 +330,15 @@ Any config value can be overridden from the command line with `--set KEY=VALUE` 
 
 ### 7.1 Classification
 
-Train the scratch baseline or the transfer model (pretrained ResNet-50):
+Train the scratch CNN or the transfer model (pretrained ResNet-50), each as a baseline and with its tuned parameters:
 
 ```bash
+# baselines
 python -m src.cli train --task classification --config configs/cls_scratch.yaml
 python -m src.cli train --task classification --config configs/cls_transfer.yaml
+# tuned (cls_transfer_tuned is the final classifier and the encoder for Tasks 2 and 3)
+python -m src.cli train --task classification --config configs/cls_transfer_tuned.yaml
+python -m src.cli train --task classification --config configs/cls_scratch.yaml --set train.lr=0.003 train.weight_decay=0.001 "data.aug.crop_scale=[0.35,1.0]" experiment=cls_scratch_tuned train.checkpoint_dir=checkpoints/cls_scratch_tuned
 ```
 
 Resume an interrupted run. This continues from `last.pt` in the config's `train.checkpoint_dir`:
@@ -345,13 +350,13 @@ python -m src.cli train --task classification --config configs/cls_transfer.yaml
 Evaluate on the test set (or `--split val`). The config defaults to the `config.yaml` saved next to the checkpoint. Results go to `outputs/eval/<experiment>_<split>/` unless `--out-dir` is given:
 
 ```bash
-python -m src.cli eval --task classification --checkpoint checkpoints/cls_transfer_resnet50/best.pt --split test
+python -m src.cli eval --task classification --checkpoint checkpoints/cls_transfer_tuned/best.pt --split test
 ```
 
 Predict a single image. This prints the top-k species with probabilities, and `--cam` also saves a Grad-CAM overlay:
 
 ```bash
-python -m src.cli predict --task classification --checkpoint checkpoints/cls_transfer_resnet50/best.pt --image path/to/bird.jpg [--topk 5] [--cam outputs/cam.png]
+python -m src.cli predict --task classification --checkpoint checkpoints/cls_transfer_tuned/best.pt --image path/to/bird.jpg [--topk 5] [--cam outputs/cam.png]
 ```
 
 ### 7.2 Hyperparameter tuning
@@ -377,7 +382,7 @@ python -m src.cli gradcam --task classification --checkpoint checkpoints/cls_scr
 
 The colorization model receives the lightness channel (L) and predicts the chrominance channels (ab). The predicted channels are combined with L and converted to RGB for evaluation.
 
-The encoder is loaded from `checkpoints/cls_transfer_resnet50/backbone_best.pt` (`model.encoder.backbone_checkpoint` in `configs/colorization.yaml`), so train the transfer classifier first or download that file from the Drive link (section 14).
+The encoder is loaded from `checkpoints/cls_transfer_tuned/backbone_best.pt` (`model.encoder.backbone_checkpoint` in `configs/colorization.yaml`), so train the tuned transfer classifier first or download that file from the Drive link (section 14).
 
 **Training**
 
@@ -428,7 +433,7 @@ The notebook `notebooks/colorization_analysis.ipynb` analyzes metric distributio
 
 ### 7.5 Captioning (Milestone 2)
 
-The frozen encoder is loaded from `checkpoints/cls_transfer_resnet50/backbone_best.pt` (`model.encoder.backbone_checkpoint` in `configs/caption.yaml`). Training runs it once over all images and caches the features in `data/processed/caption_feats/`; the cache file name includes a hash of the backbone checkpoint, so a different encoder gets its own cache.
+The frozen encoder is loaded from `checkpoints/cls_transfer_tuned/backbone_best.pt` (`model.encoder.backbone_checkpoint` in `configs/caption.yaml`). Training runs it once over all images and caches the features in `data/processed/caption_feats/`; the cache file name includes a hash of the backbone checkpoint, so a different encoder gets its own cache.
 
 ```bash
 python -m src.cli train --task caption --config configs/caption.yaml
@@ -449,7 +454,7 @@ python -m src.cli predict --task caption --checkpoint checkpoints/caption/best.p
 python -m src.cli predict --task all --image bird.jpg
 ```
 
-`--task all` uses `checkpoints/cls_transfer_resnet50/best.pt`, `checkpoints/colorization/best.pt` and `checkpoints/caption/best.pt` by default. Override them with `--cls-checkpoint`, `--color-checkpoint` and `--caption-checkpoint`.
+`--task all` uses `checkpoints/cls_transfer_tuned/best.pt`, `checkpoints/colorization/best.pt` and `checkpoints/caption/best.pt` by default. Override them with `--cls-checkpoint`, `--color-checkpoint` and `--caption-checkpoint`.
 
 ### 7.7 Benchmarks
 
@@ -459,6 +464,10 @@ Zero-shot baselines on the same 5,794 test images, scored with the same code as 
 python -m src.cli benchmark --task classification                      # CLIP ViT-B/32 -> results/benchmark_cls_clip-vit-base-patch32.json
 python -m src.cli benchmark --task caption                             # BLIP base     -> results/benchmark_caption_blip-image-captioning-base.json
 python -m src.cli benchmark --task caption --prompt "this bird has"    # BLIP prompted -> ..._prompted.json
+python -m src.cli benchmark --task colorization --model siggraph17     # Zhang et al. 2017 -> results/benchmark_color_siggraph17.json
+python -m src.cli benchmark --task colorization --model eccv16         # Zhang et al. 2016
+python -m src.cli benchmark --task colorization --model gray           # no color at all: the floor for PSNR / MAE / SSIM
+python -m src.visualization.color_comparison                           # side-by-side figure -> results/figures/
 ```
 
 `--model` takes any compatible Hugging Face id. `--beam-size` (default 3) and `--batch-size` are also available. Results are in section 13.6.
@@ -471,15 +480,20 @@ python -m src.cli prepare-data
 python -m src.data.eda
 python -m src.visualization.plots
 
-# Task 1: classification (the transfer run also produces the encoder used by Tasks 2 and 3)
+# Task 1: baselines, tuning, then retraining with the tuned parameters
+# (cls_transfer_tuned also produces the encoder used by Tasks 2 and 3)
 python -m src.cli train --task classification --config configs/cls_scratch.yaml
 python -m src.cli train --task classification --config configs/cls_transfer.yaml
 python -m src.cli tune --task classification --model scratch
 python -m src.cli tune --task classification --model transfer
+python -m src.cli train --task classification --config configs/cls_scratch.yaml --set train.lr=0.003 train.weight_decay=0.001 "data.aug.crop_scale=[0.35,1.0]" experiment=cls_scratch_tuned train.checkpoint_dir=checkpoints/cls_scratch_tuned
+python -m src.cli train --task classification --config configs/cls_transfer_tuned.yaml
 python -m src.cli eval --task classification --checkpoint checkpoints/cls_scratch/best.pt
+python -m src.cli eval --task classification --checkpoint checkpoints/cls_scratch_tuned/best.pt
 python -m src.cli eval --task classification --checkpoint checkpoints/cls_transfer_resnet50/best.pt
+python -m src.cli eval --task classification --checkpoint checkpoints/cls_transfer_tuned/best.pt
 python -m src.cli gradcam --task classification --checkpoint checkpoints/cls_scratch/best.pt
-python -m src.cli gradcam --task classification --checkpoint checkpoints/cls_transfer_resnet50/best.pt
+python -m src.cli gradcam --task classification --checkpoint checkpoints/cls_transfer_tuned/best.pt
 
 # Task 2: colorization on the Task 1 encoder
 python -m src.cli train --task colorization --config configs/colorization.yaml
@@ -495,6 +509,10 @@ python -m src.cli eval --task caption --checkpoint checkpoints/caption/best.pt -
 python -m src.cli benchmark --task classification
 python -m src.cli benchmark --task caption
 python -m src.cli benchmark --task caption --prompt "this bird has"
+python -m src.cli benchmark --task colorization --model siggraph17
+python -m src.cli benchmark --task colorization --model eccv16
+python -m src.cli benchmark --task colorization --model gray
+python -m src.visualization.color_comparison
 python -m src.cli figures
 python -m pytest tests -v
 ```
@@ -522,8 +540,8 @@ Builds every figure below from files that `train`, `eval`, `tune` and `benchmark
 |---|---|
 | `training_curves_{classification,colorization,caption}.png`: train (dashed) vs validation (solid) loss and accuracy / MAE, every run of the task overlaid | `checkpoints/*/history.json` |
 | `confusion_<run>.png`: row-normalized 200×200 confusion matrix | `outputs/eval/*/confusion.npy` |
-| `cls_test_metrics.png`: scratch vs transfer vs zero-shot CLIP on test accuracy, top-5, macro precision / recall / F1 | `outputs/eval/*/metrics.json`, `results/benchmark_cls_*.json` |
-| `tuning_{scratch,transfer}.png`: best validation accuracy so far, grid vs random, per trial and per minute | `outputs/tuning/*/*/results.json` |
+| `cls_test_metrics.png`: scratch and transfer (baseline and tuned) vs zero-shot CLIP on test accuracy, top-5, macro precision / recall / F1 | `outputs/eval/*/metrics.json`, `results/benchmark_cls_*.json` |
+| `tuning_<search>.png`, one per folder in `outputs/tuning/`: best validation accuracy so far, grid vs random, per trial and per minute | `outputs/tuning/*/*/results.json` |
 
 ---
 
@@ -583,7 +601,7 @@ mlflow ui --port 5000
 # then open http://localhost:5000
 ```
 
-All runs are logged to the `pixels-to-language` MLflow experiment (local store `mlflow.db` / `mlruns/`). Each run is named after its config's `experiment` (for example `cls_transfer_resnet50`, `colorization_unet_resnet50`, `caption_attn_lstm_resnet50`), and eval runs add an `_eval_<split>` suffix, so runs can be filtered and compared in the UI. Screenshots are in the report.
+All runs are logged to the `pixels-to-language` MLflow experiment (local store `mlflow.db` / `mlruns/`). Each run is named after its config's `experiment` (for example `cls_transfer_resnet50`, `colorization_unet_resnet50`, `caption_attn_lstm_resnet50`), and colorization and captioning eval runs add an `_eval_<split>` suffix (classification test metrics are saved to `outputs/eval/` instead), so runs can be filtered and compared in the UI. Screenshots are in the report.
 
 ---
 
@@ -591,14 +609,14 @@ All runs are logged to the `pixels-to-language` MLflow experiment (local store `
 
 - **Tuned parameters:** scratch: learning rate, weight decay, random-crop scale. Transfer: learning rate, backbone LR multiplier, weight decay.
 - **Methods:** grid search and random search with matching budgets (same number of trials and epochs).
-- **Comparison:** best validation score reached, number of trials, and total time for each method. Results are in `outputs/tuning/scratch/` and `outputs/tuning/transfer/` (`comparison.csv`, `best_params.json`, per-method `results.json`) and section 13.
+- **Comparison:** best validation score reached, number of trials, and total time for each method. Results are in `outputs/tuning/scratch/` and `outputs/tuning/transfer/` (`comparison.csv`, `best_params.json`, per-method `results.json`) and section 13.2. `outputs/tuning/transfer_space1/` holds an earlier transfer search over learning rate, weight decay and crop scale: the space in `cls_search.yaml`, applied to `cls_transfer.yaml`.
 - **Search spaces:** `configs/tuning/cls_search.yaml` (scratch) and `configs/tuning/cls_transfer_search.yaml` (transfer).
 
 ---
 
 ## 11. Explainability (Grad-CAM)
 
-Grad-CAM highlights the image regions that most influenced a prediction. We generate heatmaps for both **correct** and **misclassified** test images, for both the scratch CNN and the transfer ResNet-50, and look for patterns (for example, the model attending to the background instead of the bird). Outputs are saved to `outputs/gradcam/cls_scratch_test/` and `outputs/gradcam/cls_transfer_resnet50_test/`, and the analysis is in the report.
+Grad-CAM highlights the image regions that most influenced a prediction. We generate heatmaps for both **correct** and **misclassified** test images, for both the scratch CNN and the tuned transfer ResNet-50, and look for patterns (for example, the model attending to the background instead of the bird). Outputs are saved to `outputs/gradcam/cls_scratch_test/` and `outputs/gradcam/cls_transfer_tuned_test/`, and the analysis is in the report.
 
 ---
 
@@ -624,36 +642,53 @@ Colorization metrics are computed in RGB [0, 1] after converting the prediction 
 
 ### 13.1 Classification (test set, 5,794 images)
 
-| Model | Top-1 | Top-5 | Macro F1 |
-|---|---|---|---|
-| Scratch CNN | 0.538 | 0.772 | 0.533 |
-| ResNet-50, transfer | 0.780 | 0.945 | 0.780 |
+| Model | Best val accuracy | Top-1 | Top-5 | Macro F1 |
+|---|---|---|---|---|
+| Scratch CNN, baseline | 0.516 | 0.538 | 0.772 | 0.533 |
+| Scratch CNN, tuned | 0.492 | 0.523 | 0.764 | 0.518 |
+| ResNet-50 transfer, baseline | 0.764 | 0.780 | 0.945 | 0.780 |
+| **ResNet-50 transfer, tuned (final)** | **0.801** | **0.825** | **0.954** | **0.825** |
+
+"Tuned" means retrained for the full schedule with the best parameters from section 13.2. Tuning helps the transfer model by 4.5 points top-1. It does not help the scratch CNN, which loses 1.5 points, so the baseline stays the better scratch model.
 
 ### 13.2 Tuning comparison (12 trials × 6 epochs per method, validation set)
 
 | Model | Method | Best val accuracy | Mean val accuracy | Time to best (min) | Total time (min) |
 |---|---|---|---|---|---|
-| Scratch CNN | Grid search | 0.694 | 0.586 | 26.1 | 28.5 |
-| Scratch CNN | Random search | 0.686 | 0.561 | 21.7 | 28.5 |
-| ResNet-50 transfer | Grid search | 0.671 | 0.465 | 25.7 | 28.0 |
-| ResNet-50 transfer | Random search | 0.732 | 0.418 | 13.8 | 27.4 |
+| Scratch CNN | Grid search | 0.081 | 0.056 | 20.8 | 27.5 |
+| Scratch CNN | Random search | 0.081 | 0.057 | 6.7 | 26.7 |
+| ResNet-50 transfer, first space | Grid search | 0.694 | 0.586 | 26.1 | 28.5 |
+| ResNet-50 transfer, first space | Random search | 0.686 | 0.561 | 21.7 | 28.5 |
+| ResNet-50 transfer, final space | Grid search | 0.671 | 0.465 | 25.7 | 28.0 |
+| ResNet-50 transfer, final space | **Random search** | **0.732** | 0.418 | 13.8 | 27.4 |
 
-Grid search wins slightly for the scratch CNN. For the transfer model, random search finds a better configuration in about half the time, because it tries learning-rate and backbone-multiplier values off the grid.
+The first transfer space covers learning rate, weight decay and crop scale, with the backbone multiplier fixed at 0.1. The final space replaces crop scale with the backbone multiplier.
+
+| Model | Best parameters | Found by |
+|---|---|---|
+| Scratch CNN | lr 0.003, weight decay 0.001, crop scale [0.35, 1.0] | grid (tied with random) |
+| ResNet-50 transfer | lr 0.000811, backbone multiplier 1.0, weight decay 0.000458 | random |
+
+**Transfer.** In the final space random search wins clearly and reaches its best trial in about half the time. Its winning backbone multiplier (1.0) and weight decay are not on the grid at all.
+
+**Scratch.** The two methods tie, and random search gets there after 3 trials instead of 9. The search is a weak guide here, though: 5 of the 6 trial epochs are learning-rate warm-up, and the CNN only reaches 8% validation accuracy, against about 50% after 80 epochs. The trials reward whatever learns fastest at the start, which probably explains why the winner does not beat the baseline over the full schedule.
 
 ### 13.3 Colorization (test set, 5,794 images)
 
 | Encoder weights | Encoder during training | PSNR (dB) ↑ | MAE ↓ | SSIM ↑ | Median chroma ratio ↑ | Washed-out ↓ |
 |---|---|---|---|---|---|---|
-| **Task 1 encoder (CUB)** | **frozen 3 epochs, then fine-tuned (final)** | 24.35 | 0.0446 | **0.930** | **0.74** | 21.3% |
-| Task 1 encoder (CUB) | frozen | 24.23 | 0.0450 | 0.928 | 0.73 | 21.8% |
+| **Task 1 encoder, tuned** | **frozen 3 epochs, then fine-tuned (final)** | 24.39 | 0.0445 | **0.930** | 0.73 | 21.8% |
+| Task 1 encoder, tuned | frozen | 24.23 | 0.0452 | 0.928 | 0.73 | 21.7% |
+| Task 1 encoder, before tuning | frozen 3 epochs, then fine-tuned | 24.35 | 0.0446 | **0.930** | **0.74** | 21.3% |
+| Task 1 encoder, before tuning | frozen | 24.23 | 0.0450 | 0.928 | 0.73 | 21.8% |
 | ImageNet only (baseline) | frozen 3 epochs, then fine-tuned | **24.40** | **0.0443** | **0.930** | 0.72 | 22.0% |
 | ImageNet only (baseline) | frozen | 24.32 | 0.0445 | 0.929 | **0.74** | **18.9%** |
 
-All four use the same U-Net decoder on a ResNet-50 and the same config, except for where the encoder weights come from (`model.encoder.backbone_checkpoint`) and `train.freeze_backbone_epochs`. They are evaluated on the official test split in RGB [0, 1]. Chroma ratio is the predicted / true mean ab saturation per image (images that are almost grey in reality are excluded). Washed-out is the share of images whose ratio falls below 0.5.
+All six use the same U-Net decoder on a ResNet-50 and the same config, except for where the encoder weights come from (`model.encoder.backbone_checkpoint`) and `train.freeze_backbone_epochs`. They are evaluated on the official test split in RGB [0, 1]. Chroma ratio is the predicted / true mean ab saturation per image (images that are almost grey in reality are excluded). Washed-out is the share of images whose ratio falls below 0.5.
 
-**Fine-tuned vs frozen.** With the Task 1 encoder, fine-tuning gains 0.13 dB PSNR and has lower error on 52% of individual images. With a U-Net decoder and skip connections, frozen features are already nearly enough, so fine-tuning buys little.
+**Fine-tuned vs frozen.** With the tuned Task 1 encoder, fine-tuning gains 0.15 dB PSNR and has lower error on 52% of individual images. With a U-Net decoder and skip connections, frozen features are already nearly enough, so fine-tuning buys little.
 
-**Task 1 encoder vs ImageNet only.** The two are within 0.1 dB; the ImageNet encoder is very slightly ahead and wins on 51% of individual images. A likely reason: training for species classification teaches the encoder to ignore lighting and color shifts, because they do not change the species, and that is exactly the information colorization needs. Low-level texture and edge features, which do help colorization, are kept either way.
+**Task 1 encoder vs ImageNet only.** After fine-tuning the two are tied (0.01 dB apart, and each wins on about half of the images). Frozen, the Task 1 encoder is 0.09 dB behind. A possible reason is that species training specializes the features and drops some general information that colorization can use, which fine-tuning then recovers. These differences are small and come from a single seed.
 
 All models still under-saturate, the usual result of a regression loss on ab. See `notebooks/colorization_analysis.ipynb` for distributions and failure cases.
 
@@ -661,20 +696,23 @@ All models still under-saturate, the usual result of a regression loss on ab. Se
 
 | Frozen encoder | BLEU-1 | BLEU-2 | BLEU-3 | BLEU-4 | ROUGE-L | Distinct captions |
 |---|---|---|---|---|---|---|
-| **Task 1 encoder (CUB), final** | 0.922 | **0.837** | **0.751** | **0.672** | **0.751** | **197** |
-| ImageNet only (baseline) | **0.923** | 0.834 | 0.745 | 0.662 | 0.747 | 177 |
+| **Task 1 encoder, tuned (final)** | **0.924** | **0.839** | **0.754** | **0.674** | **0.752** | **217** |
+| Task 1 encoder, before tuning | 0.922 | 0.837 | 0.751 | 0.672 | 0.751 | 197 |
+| ImageNet only (baseline) | 0.923 | 0.834 | 0.745 | 0.662 | 0.747 | 177 |
 
-Decoder: LSTM with additive attention. Scores are corpus BLEU against all ten references per image. They are high partly because CUB captions follow a few templates, and ten references make generic captions score well. The Task 1 encoder improves BLEU-4 by 1 point and gives slightly more varied captions. That fits what it learned in Task 1: an encoder trained to tell 200 species apart already focuses on the parts the captions describe (wing color, belly, crown). The output is still template-heavy: the three most common captions ("this bird has wings that are brown/black and has a white/yellow belly") cover 43% of predictions. See `notebooks/caption_analysis.ipynb`.
+Decoder: LSTM with additive attention. Scores are corpus BLEU against all ten references per image. They are high partly because CUB captions follow a few templates, and ten references make generic captions score well.
+
+BLEU-4 and caption variety both rise as the encoder gets better at classification, but the gains are small: 1.2 points of BLEU-4 from ImageNet only to the tuned encoder, of which 0.3 come from tuning the classifier. That fits what the encoder learned in Task 1, since telling 200 species apart depends on the same parts the captions describe (wings, belly, crown). The output is still template-heavy: the three most common captions ("this bird has wings that are brown/black and has a white/yellow belly") cover 44% of predictions. See `notebooks/caption_analysis.ipynb`.
 
 ### 13.5 Final selected models
 
-All three tasks share one encoder: the ResNet-50 fine-tuned on CUB in Task 1.
+All three tasks share one encoder: the tuned ResNet-50 fine-tuned on CUB in Task 1.
 
 | Task | Model | Why |
 |---|---|---|
-| Classification | ResNet-50, transfer | +24 points top-1 over the scratch CNN: ImageNet pretraining supplies features that 5,994 training images cannot teach from scratch |
-| Colorization | U-Net on the Task 1 encoder, frozen 3 epochs then fine-tuned | Best of the two Task 1 encoder runs on all three metrics. It uses the project's shared encoder as required; the ImageNet-only baseline is within 0.05 dB |
-| Captioning | LSTM + attention on the frozen Task 1 encoder | Best BLEU-2..4 and ROUGE-L, more varied captions than the ImageNet baseline, and attention gives per-word heatmaps for explanation |
+| Classification | ResNet-50 transfer, tuned (`cls_transfer_tuned`) | Highest validation accuracy. On test, +4.5 points top-1 over the untuned transfer model and +29 over the best scratch CNN: ImageNet pretraining supplies features that about 5,000 training images cannot teach from scratch |
+| Colorization | U-Net on the Task 1 encoder, frozen 3 epochs then fine-tuned | Better than keeping the encoder frozen on all three metrics, and lowest validation loss. It uses the project's shared encoder as required, and ties with the ImageNet-only baseline (0.01 dB apart) |
+| Captioning | LSTM + attention on the frozen Task 1 encoder | Best on every BLEU score and ROUGE-L, the most varied captions of the three encoders, and attention gives per-word heatmaps for explanation |
 
 ### 13.6 Benchmarks
 
@@ -683,26 +721,46 @@ All three tasks share one encoder: the ResNet-50 fine-tuned on CUB in Task 1.
 | Model | Training on CUB | Input | Top-1 | Top-5 | Macro F1 | Source |
 |---|---|---|---|---|---|---|
 | Ours: scratch CNN | full | 224 | 0.538 | 0.772 | 0.533 | this repo |
-| Ours: ResNet-50, transfer | fine-tuned | 224 | 0.780 | 0.945 | 0.780 | this repo |
+| Ours: ResNet-50 transfer, baseline | fine-tuned | 224 | 0.780 | 0.945 | 0.780 | this repo |
+| **Ours: ResNet-50 transfer, tuned** | fine-tuned | 224 | 0.825 | 0.954 | 0.825 | this repo |
 | CLIP ViT-B/32, zero-shot | none | 224 | 0.529 | 0.838 | 0.506 | this repo (`benchmark --task classification`) |
 | Bilinear CNN | fine-tuned | 448 | 0.841 | – | – | Lin et al., 2015 (as reported in NTS-Net) |
 | ResNet-50 baseline | fine-tuned | 448 | 0.845 | – | – | reported in Yang et al., 2018 (NTS-Net) |
 | NTS-Net (ResNet-50) | fine-tuned | 448 | 0.875 | – | – | Yang et al., 2018 |
 | TransFG (ViT-B/16) | fine-tuned | 448 | 0.917 | – | – | He et al., 2022 |
 
-The CLIP row was run on our exact test split and metrics, with class names in the prompt "a photo of a {species}, a type of bird." Its 52.9% matches the ~52% published for ViT-B/32. The other published rows use the same official split but are quoted from the papers. Our transfer model is about 6.5 points below the published ResNet-50 baseline. Most of that gap is input resolution: fine-grained methods train at 448×448, which keeps small details such as wing bars and eye rings visible, while we train at 224×224 to fit the T4 budget. Fine-tuning still beats zero-shot CLIP by 25 points top-1, which shows how much task-specific training matters for fine-grained species.
+The CLIP row was run on our exact test split and metrics, with class names in the prompt "a photo of a {species}, a type of bird." Its 52.9% matches the ~52% published for ViT-B/32. The other published rows use the same official split but are quoted from the papers. Our tuned transfer model is 2 points below the published ResNet-50 baseline (0.825 vs 0.845); before tuning the gap was 6.5 points. Input resolution is a likely reason for the rest: fine-grained methods train at 448×448, which keeps small details such as wing bars and eye rings visible, while we train at 224×224 to fit the T4 budget. Fine-tuning beats zero-shot CLIP by 30 points top-1, which shows how much task-specific training matters for fine-grained species.
 
 **Captioning (test set, 5,794 images, beam 3, all ten references per image)**
 
 | Model | Training on CUB | BLEU-1 | BLEU-2 | BLEU-3 | BLEU-4 | ROUGE-L | Distinct captions |
 |---|---|---|---|---|---|---|---|
-| Ours: LSTM + attention (frozen Task 1 encoder) | decoder trained | **0.922** | **0.837** | **0.751** | **0.672** | **0.751** | 197 |
+| Ours: LSTM + attention (frozen Task 1 encoder) | decoder trained | **0.924** | **0.839** | **0.754** | **0.674** | **0.752** | 217 |
 | BLIP base, zero-shot | none | 0.432 | 0.255 | 0.149 | 0.075 | 0.330 | 1,446 |
 | BLIP base, zero-shot, prompt "this bird has" | none | 0.454 | 0.371 | 0.296 | 0.196 | 0.494 | 607 |
 
 Both BLIP rows use `Salesforce/blip-image-captioning-base`, run through `benchmark --task caption` and scored with exactly the same cleaning, references and BLEU / ROUGE-L code as our model. Unprompted, BLIP writes COCO-style scene captions ("a small bird perched on a branch of a tree"), which share little wording with CUB's part-based references, so its BLEU-4 is 0.075. Starting the caption with "this bird has" more than doubles BLEU-4 (0.196) and lifts ROUGE-L to 0.494, so phrasing explains much of the gap. BLIP still names mostly overall color ("this bird has brown feathers"), not the parts CUB annotators describe.
 
-Our model wins clearly on every n-gram metric because it learned CUB's caption template. The trade-off is diversity: 197 distinct captions against BLIP's 1,446. High BLEU here measures matching the dataset's style more than describing each individual bird.
+Our model wins clearly on every n-gram metric because it learned CUB's caption template. The trade-off is diversity: 217 distinct captions against BLIP's 1,446. High BLEU here measures matching the dataset's style more than describing each individual bird.
+
+**Colorization (test set, 5,794 images, 224 px)**
+
+| Model | Training on CUB | PSNR (dB) ↑ | MAE ↓ | SSIM ↑ | Median chroma ratio (1 = true saturation) | Washed-out ↓ |
+|---|---|---|---|---|---|---|
+| **Ours: U-Net on the Task 1 encoder** | yes | **24.39** | **0.0445** | **0.930** | 0.73 | 21.8% |
+| Zhang et al. 2017 (`siggraph17`, no color hints) | none | 23.70 | 0.0479 | 0.926 | **0.89** | 13.1% |
+| Zhang et al. 2016 (`eccv16`) | none | 21.92 | 0.0584 | 0.915 | 1.27 | **1.5%** |
+| All gray (no color predicted) | – | 22.63 | 0.0585 | 0.924 | 0.00 | 100% |
+
+All rows use the same images, crops and metric code. The two open-source models use the authors' weights ([richzhang/colorization](https://github.com/richzhang/colorization), BSD licence), trained on ImageNet.
+
+Our model has the lowest pixel error: +0.68 dB over Zhang et al. 2017, with lower MAE on 58% of images. It also has the advantage of training on CUB. Zhang et al. 2017 is closer to the true saturation, so our model is more accurate on average but duller.
+
+The gray row shows how to read these numbers: predicting no color already scores 22.63 dB, so our model is 1.76 dB above the floor. The 2016 model scores below gray on PSNR because it aims for vivid colors, and a vivid wrong color costs more than no color. PSNR and SSIM alone are therefore not enough to judge colorization.
+
+![Colorization benchmark: grayscale input, ours, Zhang 2016, Zhang 2017, ground truth](results/figures/benchmark_color_comparison.jpg)
+
+Test images drawn at random (seed 42).
 
 ---
 
@@ -714,8 +772,10 @@ Download the folders into `checkpoints/`, keeping their names. Each folder holds
 
 | Folder | Task | Description |
 |---|---|---|
-| `cls_scratch/` | classification | scratch CNN (`backbone_best.pt`: encoder weights only) |
-| `cls_transfer_resnet50/` | classification | pretrained ResNet-50, fine-tuned (`backbone_best.pt`: encoder weights only, **the shared encoder that Tasks 2 and 3 load**) |
+| `cls_scratch/` | classification | scratch CNN, baseline (`backbone_best.pt`: encoder weights only) |
+| `cls_scratch_tuned/` | classification | scratch CNN with tuned parameters |
+| `cls_transfer_resnet50/` | classification | pretrained ResNet-50, fine-tuned, baseline |
+| `cls_transfer_tuned/` | classification | pretrained ResNet-50, fine-tuned with tuned parameters (final). Its `backbone_best.pt` is **the shared encoder that Tasks 2 and 3 load** |
 | `colorization/` | colorization | U-Net on the Task 1 encoder, frozen for 3 epochs then fine-tuned (final) |
 | `colorization_frozen/` | colorization | U-Net on the Task 1 encoder, frozen throughout |
 | `caption/` | captioning | attention LSTM decoder on the frozen Task 1 encoder (+ `vocab.json`) (final) |
@@ -723,7 +783,7 @@ Download the folders into `checkpoints/`, keeping their names. Each folder holds
 | `colorization_frozen_imagenet/` | colorization | baseline: ImageNet-only encoder, frozen throughout |
 | `caption_imagenet/` | captioning | baseline: decoder on the frozen ImageNet-only encoder (+ `vocab.json`) |
 
-The commands above use these paths, e.g. `checkpoints/colorization/best.pt`. To retrain colorization or captioning you only need `cls_transfer_resnet50/backbone_best.pt` from this folder.
+The commands above use these paths, e.g. `checkpoints/colorization/best.pt`. To retrain colorization or captioning you only need `cls_transfer_tuned/backbone_best.pt` from this folder. The "before tuning" colorization and captioning runs in section 13 used `cls_transfer_resnet50/backbone_best.pt`; their checkpoints were replaced by the final ones, so only their metrics are kept.
 
 ---
 

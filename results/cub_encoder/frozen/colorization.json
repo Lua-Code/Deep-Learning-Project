@@ -4,9 +4,9 @@
   "checkpoint": "checkpoints/colorization_frozen/best.pt",
   "n_images": 5794,
   "metrics": {
-    "mae": 0.044989720321253,
-    "psnr": 24.22508439077906,
-    "ssim": 0.9283440096505066
+    "mae": 0.04520428958221946,
+    "psnr": 24.233123520668098,
+    "ssim": 0.9276313169540765
   },
   "metric_descriptions": {
     "mae": "Mean absolute RGB error on [0, 1] (lower is better)",

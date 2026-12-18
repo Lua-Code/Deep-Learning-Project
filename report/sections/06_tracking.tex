@@ -1,0 +1,32 @@
+\section{Experiment tracking}
+\label{sec:tracking}
+
+All runs are logged with MLflow to the \code{pixels-to-language} experiment (local store \code{mlflow.db}, artifacts in \code{mlruns/}).
+Each run records its full resolved config as parameters, per-epoch training and validation metrics, \code{history.json},
+\code{config.yaml} and checkpoint references. Colorization and captioning evaluations are logged as separate runs (suffix \code{\_eval\_test});
+classification test metrics are saved as files in \code{outputs/eval/}.
+Run names follow the config's \code{experiment} key, so runs can be filtered and compared in the UI (\code{mlflow ui}).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{tracking/runs}
+\caption{MLflow: the main training and evaluation runs with their metrics. The values are from each run's last epoch, not its best one.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{tracking/compare}
+
+\vspace{2mm}
+\includegraphics[width=\linewidth]{tracking/curves}
+\caption{Baseline and tuned transfer classifiers in MLflow: the parameters that differ (top) and the accuracy curves (bottom, dashed: training).}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{tracking/tuning}
+\caption{Tuning trials in MLflow, sorted by last-epoch validation accuracy. The best one is trial 6 of the random search (\code{random\_05}, counted from 0).}
+\end{figure}
+
+\textbf{Gaps in the log.} The \code{cls\_scratch} baseline we report (3 November) and most trials of the first transfer search are not in this MLflow store.
+For those we have the saved configs, histories and result tables, but no MLflow entry. One interrupted trial (\code{tune\_random\_01}) is marked as failed.

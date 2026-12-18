@@ -1,0 +1,92 @@
+\section{Experiments}
+\label{sec:experiments}
+% All runs with their settings: baseline vs tuned, scratch vs transfer, and the encoder experiments of Tasks 2 and 3.
+
+\subsection{Training setup}
+All runs: seed 42, AdamW~\cite{loshchilov2019adamw}, cosine learning-rate schedule with linear warm-up, mixed precision,
+early stopping on the validation metric, on a single NVIDIA GeForce RTX 5060 Ti.
+Two older sets of runs, the \code{cls\_scratch} baseline and most of the first transfer search, are missing from our run log, so we cannot confirm their hardware.
+
+\begin{table}[H]
+\centering
+\small
+\fitwidth{\begin{tabular}{lrrrrrrr}
+\toprule
+Run & Epochs (ran) & Batch & LR & Weight decay & Warm-up & Patience & Other \\
+\midrule
+\code{cls\_scratch}            & 80 (80) & 32 & 1e-3 & 0.05   & 5 & 15 & -- \\
+\code{cls\_scratch\_tuned}     & 80 (80) & 32 & 3e-3 & 0.001  & 5 & 15 & crop scale from 0.35 \\
+\code{cls\_transfer\_resnet50} & 30 (30) & 32 & 1e-3 & 0.01   & 2 & 8  & frozen 3 ep., backbone LR $\times$0.1 \\
+\code{cls\_transfer\_tuned}    & 30 (30) & 32 & 8.11e-4 & 4.58e-4 & 2 & 8 & frozen 3 ep., backbone LR $\times$1.0 \\
+\code{colorization}            & 25 (25) & 32 & 1e-3 & 1e-4   & 1 & 6  & frozen 3 ep., backbone LR $\times$0.1 \\
+\code{colorization\_frozen}    & 25 (25) & 32 & 1e-3 & 1e-4   & 1 & 6  & frozen throughout \\
+\code{caption}                 & 20 (13) & 64 & 4e-4 & 0      & 1 & 5  & grad clip 5, attention reg.\ 1.0 \\
+\bottomrule
+\end{tabular}}
+\caption{Main runs. ``Ran'' is the number of epochs completed. All classifiers use label smoothing 0.1. The colorization and captioning runs
+were repeated with three sources of encoder weights (Tables~\ref{tab:color} and~\ref{tab:caption}).}
+\label{tab:runs}
+\end{table}
+
+\subsection{Classification: from scratch vs transfer learning}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{classification/training_curves_classification}
+\caption{Training (dashed) and validation (solid) loss and accuracy for the scratch and transfer classifiers, baseline and tuned.}
+\label{fig:curves_cls}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lcccc}
+\toprule
+Model & Best val acc & Top-1 & Top-5 & Macro F1 \\
+\midrule
+Scratch CNN, baseline          & 0.516 & 0.538 & 0.772 & 0.533 \\
+Scratch CNN, tuned             & 0.492 & 0.523 & 0.764 & 0.518 \\
+ResNet-50 transfer, baseline   & 0.764 & 0.780 & 0.945 & 0.780 \\
+ResNet-50 transfer, tuned      & \textbf{0.801} & \textbf{0.825} & \textbf{0.954} & \textbf{0.825} \\
+\bottomrule
+\end{tabular}
+\caption{Baseline vs tuned classifiers. Top-1, top-5 and macro F1 are on the test set (5,794 images).}
+\label{tab:cls_main}
+\end{table}
+\textbf{Overfitting.} All four models end close to a perfect training accuracy (0.97 or higher) while validation accuracy stays far below: about 0.5 for scratch and 0.76 to 0.80 for transfer.
+Augmentation, dropout and label smoothing do not close that gap with so few images per class.
+
+\textbf{Convergence.} The transfer models pass 0.66 validation accuracy by epoch 6. The scratch models need about 60 epochs to reach 0.48 to 0.50. In the tuned transfer run, validation accuracy jumps from 0.50 to 0.65
+at epoch 4, when the backbone is unfrozen.
+
+\textbf{Why transfer wins by 29 points.} About 25 images per class are not enough to learn general visual features such as edges, textures and parts from nothing.
+The pretrained network already has them and only needs to adapt to birds.
+
+\subsection{Baseline vs tuned}
+Both classifiers were retrained for their full schedule with the best parameters from Section~\ref{sec:tuning} (Table~\ref{tab:cls_main}).
+
+\textbf{Transfer: tuning helps.} Top-1 rises from 0.780 to 0.825, and validation accuracy from 0.764 to 0.801.
+The baseline fine-tunes the backbone at $0.1\times$ the head learning rate, while the tuned model uses the full rate.
+Learning rate and weight decay changed as well, so the gain cannot be credited to one parameter alone.
+
+\textbf{Scratch: tuning does not help.} The tuned scratch CNN reaches 0.523 against 0.538 for the baseline, and it is also behind on validation
+(0.492 against 0.516). Section~\ref{sec:tuning} explains why the short trials were a poor guide for this model. The baseline remains our scratch reference.
+
+\subsection{Colorization: encoder source and freezing}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{colorization/training_curves_colorization}
+\caption{Colorization loss and MAE on ab (dashed: training, solid: validation) for the tuned Task 1 encoder (fine-tuned / frozen) and the ImageNet-only baselines.}
+\label{fig:curves_color}
+\end{figure}
+We trained the colorizer with three sources of encoder weights: ImageNet only, the baseline transfer classifier, and the tuned transfer classifier.
+Each was run with the encoder frozen throughout, and with fine-tuning after 3 epochs. Results are in Table~\ref{tab:color}.
+The ImageNet-only runs came first. We then switched to the Task 1 encoder, which the project requires, and repeated the runs
+after tuning improved the classifier. The checkpoints of the middle stage were replaced, so Figure~\ref{fig:curves_color} shows the other two.
+
+\subsection{Captioning: encoder source}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{caption/training_curves_caption}
+\caption{Captioning loss and next-word accuracy, tuned Task 1 encoder vs ImageNet-only encoder.}
+\label{fig:curves_caption}
+\end{figure}
+The same three encoders were compared, always frozen. Both runs shown stopped early at epoch 13 of 20 on validation cross-entropy. Results are in Table~\ref{tab:caption}.

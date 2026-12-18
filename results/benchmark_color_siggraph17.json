@@ -1,0 +1,16 @@
+{
+  "model": "siggraph17",
+  "split": "test",
+  "n_images": 5794,
+  "zero_shot": true,
+  "metrics": {
+    "mae": 0.047912361232845466,
+    "psnr": 23.70461030894862,
+    "ssim": 0.9260591368737778
+  },
+  "chroma": {
+    "chroma_ratio_median": 0.8917030112905608,
+    "washed_out_share": 0.13054978273191006,
+    "n_colorful": 5293
+  }
+}

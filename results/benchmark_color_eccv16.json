@@ -1,0 +1,16 @@
+{
+  "model": "eccv16",
+  "split": "test",
+  "n_images": 5794,
+  "zero_shot": true,
+  "metrics": {
+    "mae": 0.058354090023843695,
+    "psnr": 21.916783525464936,
+    "ssim": 0.9150650992264285
+  },
+  "chroma": {
+    "chroma_ratio_median": 1.2701442592269996,
+    "washed_out_share": 0.014547515586623842,
+    "n_colorful": 5293
+  }
+}
