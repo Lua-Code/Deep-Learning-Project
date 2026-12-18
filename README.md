@@ -78,17 +78,18 @@ An end-to-end multimodal deep learning system on the CUB-200-2011 bird dataset. 
 - Grad-CAM explanations for correct and wrong predictions.
 
 **Task 2: Colorization.**
-- The trained encoder is the contracting path of a U-Net.
+- The Task 1 encoder (the ResNet-50 fine-tuned on CUB, loaded from `checkpoints/cls_transfer_resnet50/backbone_best.pt`) is the contracting path of a U-Net.
 - Works in **LAB color space**: the model receives L (lightness) and predicts the a and b channels.
 - Loss: smooth L1 on the normalized ab channels (β = 0.1). Metrics: PSNR, MAE, SSIM.
 
 **Task 3: Captioning.**
-- The encoder (pretrained ResNet-50) is **frozen**. Its 7×7 spatial feature map feeds an LSTM decoder with soft (additive) attention, trained with teacher forcing and a doubly stochastic attention penalty.
+- The same Task 1 encoder is **frozen**. Its 7×7 spatial feature map feeds an LSTM decoder with soft (additive) attention, trained with teacher forcing and a doubly stochastic attention penalty.
 - Decoding: greedy and beam search. Metrics: BLEU-1..4, ROUGE-L.
 
 ### 2.3 Key design decisions
 
 - **One encoder interface.** Every encoder returns multi-scale feature maps, so classifier, colorizer and captioner accept any encoder. Swapping scratch for pretrained is a config change.
+- **One encoder shared by all three tasks.** Classification training saves the encoder alone as `backbone_best.pt`. Colorization and captioning load it through `model.encoder.backbone_checkpoint`, so what the encoder learned about birds in Task 1 carries into Tasks 2 and 3. Only the encoder is reused; the classifier head is not.
 - **Lazy image loading.** Images are decoded on demand and augmented on the fly. Nothing is pre-resized or stored, so the aspect ratio is preserved and augmentation stays random.
 - **Stratified validation split** from the official train set. The official test set is never used for tuning.
 - **Shared trainer base class.** Mixed precision, logging, checkpointing and resume live in one place; each task only defines its step and validation logic.
@@ -184,11 +185,14 @@ Deep-Learning-Project/
 │   │   ├── plots.py
 │   │   ├── gradcam.py
 │   │   ├── color_visualize.py
-│   │   └── attention_visualize.py
+│   │   ├── attention_visualize.py
+│   │   └── report_figures.py   # `figures` command: curves, confusion, metric and tuning plots
 │   └── utils/                  # seed.py, checkpoint.py, logging.py
 ├── tests/                      # shape and smoke tests (no dataset or GPU needed)
-├── results/                    # <task>.json metrics written by eval
-├── outputs/                    # figures and logs (eval, gradcam, tuning, attention, colorization)
+├── results/                    # metrics written by eval and benchmark
+│   ├── cub_encoder/            # final models (Task 1 encoder): caption, finetuned/, frozen/
+│   └── ...                     # ImageNet-encoder baselines: caption.json, finetuned/, frozen/; benchmark_*.json
+├── outputs/                    # gitignored: figures and logs (eda, eval, gradcam, tuning, attention, figures)
 └── checkpoints/                # gitignored; download from the Drive link below
 ```
 
@@ -252,13 +256,14 @@ Enable **Internet** and select a **T4 GPU** in the notebook settings, then clone
 |---|---|
 | Deep learning | `torch`, `torchvision`, `timm` |
 | Data | `datasets`, `pillow`, `numpy`, `pandas`, `scikit-learn` |
-| Visualization | `matplotlib`, `seaborn` |
+| Visualization | `matplotlib` |
 | Tracking | `mlflow` (`wandb` also supported via `tracking.backend`) |
 | Metrics | `scikit-image` (SSIM), `nltk` (BLEU), ROUGE-L implemented in-repo |
 | Explainability | in-repo Grad-CAM (`src/visualization/gradcam.py`) |
+| Benchmarks | `transformers` (BLIP, CLIP) |
 | Config, utilities, tests | `pyyaml`, `tqdm`, `pytest` |
 
-Full pinned versions are in `requirements.txt`.
+`requirements.txt` lists only these direct dependencies, pinned to the versions the results were produced with. `wandb` (alternative tracker) and `ipykernel` (to run the notebooks) are listed there as optional, commented out.
 
 ---
 
@@ -285,10 +290,16 @@ Quick data check (prints class, split and sample information):
 python -m src.data.cub_dataset
 ```
 
-Run the exploratory analysis (class distribution, image sizes, caption statistics, duplicate/corrupt checks, augmentation examples). Figures are written to `outputs/eda/`:
+Run the exploratory analysis (class distribution, image sizes, caption statistics and typos, duplicate/corrupt checks). The statistics are written to `outputs/eda/` (`summary.json`, `class_distribution.csv`, `image_scan.csv`):
 
 ```bash
 python -m src.data.eda [--cache-dir DIR] [--out-dir outputs/eda] [--full-decode]
+```
+
+Then draw the EDA figures (class distribution, image sizes, caption lengths, top words, sample images, augmentation examples) into `outputs/figures/`. This reads `outputs/eda/image_scan.csv`, so run it after the command above:
+
+```bash
+python -m src.visualization.plots [--cache-dir DIR] [--eda-dir outputs/eda] [--out-dir outputs/figures]
 ```
 
 ---
@@ -310,6 +321,7 @@ python -m src.cli <command> --task <task> [options]
 | `gradcam` | Grad-CAM on correct and wrong predictions | classification |
 | `tune` | grid + random hyperparameter search, compared | classification |
 | `benchmark` | zero-shot open-source baselines (CLIP, BLIP) on our test split and metrics | classification, caption |
+| `figures` | report figures from saved runs: training curves, confusion matrices, test metrics, tuning (no `--task`) | - |
 
 Tasks: `classification`, `colorization`, `caption`. Run `python -m src.cli <command> --help` for every option.
 
@@ -365,16 +377,22 @@ python -m src.cli gradcam --task classification --checkpoint checkpoints/cls_scr
 
 The colorization model receives the lightness channel (L) and predicts the chrominance channels (ab). The predicted channels are combined with L and converted to RGB for evaluation.
 
+The encoder is loaded from `checkpoints/cls_transfer_resnet50/backbone_best.pt` (`model.encoder.backbone_checkpoint` in `configs/colorization.yaml`), so train the transfer classifier first or download that file from the Drive link (section 14).
+
 **Training**
 
 ```bash
+# encoder frozen for 3 epochs, then fine-tuned (final model)
 python -m src.cli train --task colorization --config configs/colorization.yaml
+# encoder frozen for the whole run (comparison)
+python -m src.cli train --task colorization --config configs/colorization.yaml --set train.freeze_backbone_epochs=-1 train.checkpoint_dir=checkpoints/colorization_frozen experiment=colorization_frozen
 ```
 
 **Evaluation**
 
 ```bash
-python -m src.cli eval --task colorization --config configs/colorization.yaml --checkpoint checkpoints/colorization/best.pt --split test
+python -m src.cli eval --task colorization --checkpoint checkpoints/colorization/best.pt --split test --out-dir results/cub_encoder/finetuned
+python -m src.cli eval --task colorization --checkpoint checkpoints/colorization_frozen/best.pt --split test --out-dir results/cub_encoder/frozen
 ```
 
 Evaluation produces:
@@ -385,7 +403,7 @@ Evaluation produces:
 
 Metrics and visualization artifacts are logged to the configured experiment tracker.
 
-To compare frozen and fine-tuned encoders, evaluate each checkpoint into its own folder, e.g. `--out-dir results/frozen` and `--out-dir results/finetuned`. The analysis notebook reads both.
+Each checkpoint is evaluated into its own folder, as in the commands above, and the analysis notebook reads both `results/cub_encoder/finetuned` and `results/cub_encoder/frozen`. The ImageNet-encoder baselines (section 13.3) are in `results/finetuned` and `results/frozen`.
 
 **Metric conventions**
 
@@ -410,14 +428,16 @@ The notebook `notebooks/colorization_analysis.ipynb` analyzes metric distributio
 
 ### 7.5 Captioning (Milestone 2)
 
+The frozen encoder is loaded from `checkpoints/cls_transfer_resnet50/backbone_best.pt` (`model.encoder.backbone_checkpoint` in `configs/caption.yaml`). Training runs it once over all images and caches the features in `data/processed/caption_feats/`; the cache file name includes a hash of the backbone checkpoint, so a different encoder gets its own cache.
+
 ```bash
 python -m src.cli train --task caption --config configs/caption.yaml
-python -m src.cli eval --task caption --checkpoint checkpoints/caption/best.pt [--split test] [--beam-size 3] [--out-dir results]
+python -m src.cli eval --task caption --checkpoint checkpoints/caption/best.pt --split test --out-dir results/cub_encoder [--beam-size 3]
 ```
 
 If `--beam-size` is not given, it uses `decode.beam_width` from the config, or 3.
 
-Evaluation writes `results/caption.json` (corpus metrics) and `results/caption_predictions.json` (per-image caption and sentence scores), plus attention figures for the 4 best and 4 worst images by BLEU-4 in `outputs/attention/<experiment>_<split>/`. `notebooks/caption_analysis.ipynb` analyzes good and bad examples and links caption errors to classification errors.
+Evaluation writes `caption.json` (corpus metrics) and `caption_predictions.json` (per-image caption and sentence scores) to `--out-dir` (default `results/`), plus attention figures for the 4 best and 4 worst images by BLEU-4 in `outputs/attention/<experiment>_<split>/`. `notebooks/caption_analysis.ipynb` analyzes good and bad examples and links caption errors to classification errors.
 
 ### 7.6 Predict on one image
 
@@ -446,8 +466,12 @@ python -m src.cli benchmark --task caption --prompt "this bird has"    # BLIP pr
 ### 7.8 Recommended order to reproduce everything
 
 ```bash
+# data and EDA
 python -m src.cli prepare-data
 python -m src.data.eda
+python -m src.visualization.plots
+
+# Task 1: classification (the transfer run also produces the encoder used by Tasks 2 and 3)
 python -m src.cli train --task classification --config configs/cls_scratch.yaml
 python -m src.cli train --task classification --config configs/cls_transfer.yaml
 python -m src.cli tune --task classification --model scratch
@@ -456,14 +480,50 @@ python -m src.cli eval --task classification --checkpoint checkpoints/cls_scratc
 python -m src.cli eval --task classification --checkpoint checkpoints/cls_transfer_resnet50/best.pt
 python -m src.cli gradcam --task classification --checkpoint checkpoints/cls_scratch/best.pt
 python -m src.cli gradcam --task classification --checkpoint checkpoints/cls_transfer_resnet50/best.pt
+
+# Task 2: colorization on the Task 1 encoder
 python -m src.cli train --task colorization --config configs/colorization.yaml
 python -m src.cli train --task colorization --config configs/colorization.yaml --set train.freeze_backbone_epochs=-1 train.checkpoint_dir=checkpoints/colorization_frozen experiment=colorization_frozen
-python -m src.cli eval --task colorization --checkpoint checkpoints/colorization/best.pt --out-dir results/finetuned
-python -m src.cli eval --task colorization --checkpoint checkpoints/colorization_frozen/best.pt --out-dir results/frozen
+python -m src.cli eval --task colorization --checkpoint checkpoints/colorization/best.pt --out-dir results/cub_encoder/finetuned
+python -m src.cli eval --task colorization --checkpoint checkpoints/colorization_frozen/best.pt --out-dir results/cub_encoder/frozen
+
+# Task 3: captioning on the frozen Task 1 encoder
 python -m src.cli train --task caption --config configs/caption.yaml
-python -m src.cli eval --task caption --checkpoint checkpoints/caption/best.pt
+python -m src.cli eval --task caption --checkpoint checkpoints/caption/best.pt --out-dir results/cub_encoder
+
+# benchmarks, report figures, tests
+python -m src.cli benchmark --task classification
+python -m src.cli benchmark --task caption
+python -m src.cli benchmark --task caption --prompt "this bird has"
+python -m src.cli figures
 python -m pytest tests -v
 ```
+
+**ImageNet-encoder baselines (optional).** The comparison rows in sections 13.3 and 13.4 come from the same configs with the encoder taken straight from ImageNet instead of from Task 1:
+
+```bash
+python -m src.cli train --task caption --config configs/caption.yaml --set model.encoder.pretrained=true model.encoder.backbone_checkpoint=null train.checkpoint_dir=checkpoints/caption_imagenet
+python -m src.cli eval --task caption --checkpoint checkpoints/caption_imagenet/best.pt --out-dir results
+python -m src.cli train --task colorization --config configs/colorization.yaml --set model.encoder.pretrained=true model.encoder.backbone_checkpoint=null train.checkpoint_dir=checkpoints/colorization_imagenet
+python -m src.cli eval --task colorization --checkpoint checkpoints/colorization_imagenet/best.pt --out-dir results/finetuned
+python -m src.cli train --task colorization --config configs/colorization.yaml --set model.encoder.pretrained=true model.encoder.backbone_checkpoint=null train.freeze_backbone_epochs=-1 train.checkpoint_dir=checkpoints/colorization_frozen_imagenet experiment=colorization_frozen
+python -m src.cli eval --task colorization --checkpoint checkpoints/colorization_frozen_imagenet/best.pt --out-dir results/frozen
+```
+
+### 7.9 Report figures
+
+```bash
+python -m src.cli figures [--checkpoints checkpoints] [--eval-dir outputs/eval] [--tuning-dir outputs/tuning] [--results-dir results] [--out-dir outputs/figures]
+```
+
+Builds every figure below from files that `train`, `eval`, `tune` and `benchmark` already saved, so it needs no dataset, GPU or model weights:
+
+| Figure | Built from |
+|---|---|
+| `training_curves_{classification,colorization,caption}.png`: train (dashed) vs validation (solid) loss and accuracy / MAE, every run of the task overlaid | `checkpoints/*/history.json` |
+| `confusion_<run>.png`: row-normalized 200×200 confusion matrix | `outputs/eval/*/confusion.npy` |
+| `cls_test_metrics.png`: scratch vs transfer vs zero-shot CLIP on test accuracy, top-5, macro precision / recall / F1 | `outputs/eval/*/metrics.json`, `results/benchmark_cls_*.json` |
+| `tuning_{scratch,transfer}.png`: best validation accuracy so far, grid vs random, per trial and per minute | `outputs/tuning/*/*/results.json` |
 
 ---
 
@@ -538,7 +598,7 @@ All runs are logged to the `pixels-to-language` MLflow experiment (local store `
 
 ## 11. Explainability (Grad-CAM)
 
-Grad-CAM highlights the image regions that most influenced a prediction. We generate heatmaps for both **correct** and **misclassified** test images and look for patterns (for example, the model attending to the background instead of the bird). Outputs are saved to `outputs/gradcam/`, and the analysis is in the report.
+Grad-CAM highlights the image regions that most influenced a prediction. We generate heatmaps for both **correct** and **misclassified** test images, for both the scratch CNN and the transfer ResNet-50, and look for patterns (for example, the model attending to the background instead of the bird). Outputs are saved to `outputs/gradcam/cls_scratch_test/` and `outputs/gradcam/cls_transfer_resnet50_test/`, and the analysis is in the report.
 
 ---
 
@@ -580,30 +640,41 @@ Colorization metrics are computed in RGB [0, 1] after converting the prediction 
 
 Grid search wins slightly for the scratch CNN. For the transfer model, random search finds a better configuration in about half the time, because it tries learning-rate and backbone-multiplier values off the grid.
 
-### 13.3 Colorization
+### 13.3 Colorization (test set, 5,794 images)
 
-| Encoder strategy | PSNR (dB) ↑ | MAE ↓ | SSIM ↑ | Median chroma ratio ↑ | Washed-out ↓ |
-|---|---|---|---|---|---|
-| Frozen encoder | 24.32 | 0.0445 | 0.929 | **0.74** | **18.9%** |
-| Fine-tuned encoder (frozen 3 epochs, then fine-tuned) | **24.40** | **0.0443** | **0.930** | 0.72 | 22.0% |
+| Encoder weights | Encoder during training | PSNR (dB) ↑ | MAE ↓ | SSIM ↑ | Median chroma ratio ↑ | Washed-out ↓ |
+|---|---|---|---|---|---|---|
+| **Task 1 encoder (CUB)** | **frozen 3 epochs, then fine-tuned (final)** | 24.35 | 0.0446 | **0.930** | **0.74** | 21.3% |
+| Task 1 encoder (CUB) | frozen | 24.23 | 0.0450 | 0.928 | 0.73 | 21.8% |
+| ImageNet only (baseline) | frozen 3 epochs, then fine-tuned | **24.40** | **0.0443** | **0.930** | 0.72 | 22.0% |
+| ImageNet only (baseline) | frozen | 24.32 | 0.0445 | 0.929 | **0.74** | **18.9%** |
 
-Both use the same U-Net decoder on an ImageNet-pretrained ResNet-50, trained with the same config except `train.freeze_backbone_epochs`. They are evaluated on the official test split (5,794 images) in RGB [0, 1]. Chroma ratio is the predicted / true mean ab saturation per image (images that are almost grey in reality are excluded). Washed-out is the share of images whose ratio falls below 0.5. The two strategies are nearly tied. Fine-tuning gains only 0.08 dB PSNR on average, and it has lower error on just 51% of individual images. The frozen encoder gives slightly more saturated colors, with fewer washed-out images. With a U-Net decoder and skip connections, the frozen ImageNet features are already enough for colorization, so fine-tuning buys little. Both models still under-saturate, the usual result of a regression loss on ab. See `notebooks/colorization_analysis.ipynb` for distributions and failure cases.
+All four use the same U-Net decoder on a ResNet-50 and the same config, except for where the encoder weights come from (`model.encoder.backbone_checkpoint`) and `train.freeze_backbone_epochs`. They are evaluated on the official test split in RGB [0, 1]. Chroma ratio is the predicted / true mean ab saturation per image (images that are almost grey in reality are excluded). Washed-out is the share of images whose ratio falls below 0.5.
+
+**Fine-tuned vs frozen.** With the Task 1 encoder, fine-tuning gains 0.13 dB PSNR and has lower error on 52% of individual images. With a U-Net decoder and skip connections, frozen features are already nearly enough, so fine-tuning buys little.
+
+**Task 1 encoder vs ImageNet only.** The two are within 0.1 dB; the ImageNet encoder is very slightly ahead and wins on 51% of individual images. A likely reason: training for species classification teaches the encoder to ignore lighting and color shifts, because they do not change the species, and that is exactly the information colorization needs. Low-level texture and edge features, which do help colorization, are kept either way.
+
+All models still under-saturate, the usual result of a regression loss on ab. See `notebooks/colorization_analysis.ipynb` for distributions and failure cases.
 
 ### 13.4 Captioning (test set, 5,794 images, beam size 3)
 
-| Decoder | BLEU-1 | BLEU-2 | BLEU-3 | BLEU-4 | ROUGE-L |
-|---|---|---|---|---|---|
-| LSTM + additive attention (frozen ResNet-50) | 0.923 | 0.834 | 0.745 | 0.662 | 0.747 |
+| Frozen encoder | BLEU-1 | BLEU-2 | BLEU-3 | BLEU-4 | ROUGE-L | Distinct captions |
+|---|---|---|---|---|---|---|
+| **Task 1 encoder (CUB), final** | 0.922 | **0.837** | **0.751** | **0.672** | **0.751** | **197** |
+| ImageNet only (baseline) | **0.923** | 0.834 | 0.745 | 0.662 | 0.747 | 177 |
 
-Scores are corpus BLEU against all ten references per image. They are high partly because CUB captions follow a few templates, and ten references make generic captions score well. The model produces only 177 distinct captions on the 5,794 test images, and the three most common ("this bird has wings that are brown/black and has a white/yellow belly") cover 45% of predictions. See `notebooks/caption_analysis.ipynb`.
+Decoder: LSTM with additive attention. Scores are corpus BLEU against all ten references per image. They are high partly because CUB captions follow a few templates, and ten references make generic captions score well. The Task 1 encoder improves BLEU-4 by 1 point and gives slightly more varied captions. That fits what it learned in Task 1: an encoder trained to tell 200 species apart already focuses on the parts the captions describe (wing color, belly, crown). The output is still template-heavy: the three most common captions ("this bird has wings that are brown/black and has a white/yellow belly") cover 43% of predictions. See `notebooks/caption_analysis.ipynb`.
 
 ### 13.5 Final selected models
+
+All three tasks share one encoder: the ResNet-50 fine-tuned on CUB in Task 1.
 
 | Task | Model | Why |
 |---|---|---|
 | Classification | ResNet-50, transfer | +24 points top-1 over the scratch CNN: ImageNet pretraining supplies features that 5,994 training images cannot teach from scratch |
-| Colorization | U-Net on ResNet-50, fine-tuned encoder | Marginally best on the three required metrics (+0.08 dB PSNR, lower MAE, higher SSIM). The frozen encoder is a near-equal alternative, with slightly more saturated colors |
-| Captioning | LSTM + attention on frozen ResNet-50 | The only captioner trained; attention gives per-word heatmaps for explanation, and the frozen encoder follows the assignment's requirement |
+| Colorization | U-Net on the Task 1 encoder, frozen 3 epochs then fine-tuned | Best of the two Task 1 encoder runs on all three metrics. It uses the project's shared encoder as required; the ImageNet-only baseline is within 0.05 dB |
+| Captioning | LSTM + attention on the frozen Task 1 encoder | Best BLEU-2..4 and ROUGE-L, more varied captions than the ImageNet baseline, and attention gives per-word heatmaps for explanation |
 
 ### 13.6 Benchmarks
 
@@ -625,13 +696,13 @@ The CLIP row was run on our exact test split and metrics, with class names in th
 
 | Model | Training on CUB | BLEU-1 | BLEU-2 | BLEU-3 | BLEU-4 | ROUGE-L | Distinct captions |
 |---|---|---|---|---|---|---|---|
-| Ours: LSTM + attention (frozen ResNet-50) | decoder trained | **0.923** | **0.834** | **0.745** | **0.662** | **0.747** | 177 |
+| Ours: LSTM + attention (frozen Task 1 encoder) | decoder trained | **0.922** | **0.837** | **0.751** | **0.672** | **0.751** | 197 |
 | BLIP base, zero-shot | none | 0.432 | 0.255 | 0.149 | 0.075 | 0.330 | 1,446 |
 | BLIP base, zero-shot, prompt "this bird has" | none | 0.454 | 0.371 | 0.296 | 0.196 | 0.494 | 607 |
 
 Both BLIP rows use `Salesforce/blip-image-captioning-base`, run through `benchmark --task caption` and scored with exactly the same cleaning, references and BLEU / ROUGE-L code as our model. Unprompted, BLIP writes COCO-style scene captions ("a small bird perched on a branch of a tree"), which share little wording with CUB's part-based references, so its BLEU-4 is 0.075. Starting the caption with "this bird has" more than doubles BLEU-4 (0.196) and lifts ROUGE-L to 0.494, so phrasing explains much of the gap. BLIP still names mostly overall color ("this bird has brown feathers"), not the parts CUB annotators describe.
 
-Our model wins clearly on every n-gram metric because it learned CUB's caption template. The trade-off is diversity: 177 distinct captions against BLIP's 1,446. High BLEU here measures matching the dataset's style more than describing each individual bird.
+Our model wins clearly on every n-gram metric because it learned CUB's caption template. The trade-off is diversity: 197 distinct captions against BLIP's 1,446. High BLEU here measures matching the dataset's style more than describing each individual bird.
 
 ---
 
@@ -644,12 +715,15 @@ Download the folders into `checkpoints/`, keeping their names. Each folder holds
 | Folder | Task | Description |
 |---|---|---|
 | `cls_scratch/` | classification | scratch CNN (`backbone_best.pt`: encoder weights only) |
-| `cls_transfer_resnet50/` | classification | pretrained ResNet-50, fine-tuned (`backbone_best.pt`: encoder weights only) |
-| `colorization/` | colorization | U-Net, encoder frozen for 3 epochs then fine-tuned |
-| `colorization_frozen/` | colorization | U-Net, encoder frozen throughout |
-| `caption/` | captioning | attention LSTM decoder (+ `vocab.json`) |
+| `cls_transfer_resnet50/` | classification | pretrained ResNet-50, fine-tuned (`backbone_best.pt`: encoder weights only, **the shared encoder that Tasks 2 and 3 load**) |
+| `colorization/` | colorization | U-Net on the Task 1 encoder, frozen for 3 epochs then fine-tuned (final) |
+| `colorization_frozen/` | colorization | U-Net on the Task 1 encoder, frozen throughout |
+| `caption/` | captioning | attention LSTM decoder on the frozen Task 1 encoder (+ `vocab.json`) (final) |
+| `colorization_imagenet/` | colorization | baseline: ImageNet-only encoder, frozen for 3 epochs then fine-tuned |
+| `colorization_frozen_imagenet/` | colorization | baseline: ImageNet-only encoder, frozen throughout |
+| `caption_imagenet/` | captioning | baseline: decoder on the frozen ImageNet-only encoder (+ `vocab.json`) |
 
-The commands above use these paths, e.g. `checkpoints/colorization/best.pt`.
+The commands above use these paths, e.g. `checkpoints/colorization/best.pt`. To retrain colorization or captioning you only need `cls_transfer_resnet50/backbone_best.pt` from this folder.
 
 ---
 

@@ -151,19 +151,62 @@ def show_augmentations(
 
 
 def plot_training_curves(
-    histories: dict, save_path: str | None = None, show: bool = False
+    histories: dict,
+    save_path: str | None = None,
+    show: bool = False,
+    metric: str = "acc",
+    metric_label: str = "accuracy",
 ) -> None:
+    """histories: {run name: history.json rows}. Left: loss; right: `metric`.
+    Dashed = train, solid = val. A run without train_<metric> shows val only."""
     fig, (a, b) = plt.subplots(1, 2, figsize=(12, 4))
     for i, (name, h) in enumerate(histories.items()):
         c, ep = f"C{i}", [r["epoch"] for r in h]
         a.plot(ep, [r["train_loss"] for r in h], "--", color=c, label=f"{name} train")
         a.plot(ep, [r["val_loss"] for r in h], "-", color=c, label=f"{name} val")
-        b.plot(ep, [r["train_acc"] for r in h], "--", color=c, label=f"{name} train")
-        b.plot(ep, [r["val_acc"] for r in h], "-", color=c, label=f"{name} val")
+        if f"train_{metric}" in h[0]:
+            b.plot(ep, [r[f"train_{metric}"] for r in h], "--", color=c, label=f"{name} train")
+        b.plot(ep, [r[f"val_{metric}"] for r in h], "-", color=c, label=f"{name} val")
     a.set(xlabel="epoch", ylabel="loss", title="Loss")
-    b.set(xlabel="epoch", ylabel="accuracy", title="Accuracy")
+    b.set(xlabel="epoch", ylabel=metric_label, title=metric_label[:1].upper() + metric_label[1:])
     a.legend(fontsize=8)
     b.legend(fontsize=8)
+    _finish(fig, save_path, show)
+
+
+def plot_confusion_matrix(
+    cm: np.ndarray, title: str = "", save_path: str | None = None, show: bool = False
+) -> None:
+    """Row-normalized (per true class) so every class weighs the same. CUB labels
+    are ordered by family, so confusions between related species sit near the diagonal."""
+    rows = cm.sum(1, keepdims=True)
+    norm = np.divide(cm, rows, out=np.zeros(cm.shape, float), where=rows > 0)
+    fig, ax = plt.subplots(figsize=(8, 7))
+    im = ax.imshow(norm, cmap="viridis", vmin=0, vmax=1, interpolation="nearest")
+    fig.colorbar(im, ax=ax, fraction=0.046, label="fraction of the true class")
+    ax.set(xlabel="predicted class", ylabel="true class", title=title)
+    _finish(fig, save_path, show)
+
+
+def plot_metric_bars(
+    metrics_by_model: dict,
+    keys: Sequence[str],
+    title: str = "",
+    save_path: str | None = None,
+    show: bool = False,
+) -> None:
+    """metrics_by_model: {model: {metric: value}}; one group of bars per metric"""
+    names, x = list(metrics_by_model), np.arange(len(keys))
+    w = 0.8 / max(len(names), 1)
+    fig, ax = plt.subplots(figsize=(1.6 * len(keys) + 3, 4))
+    for i, n in enumerate(names):
+        vals = [metrics_by_model[n].get(k, np.nan) for k in keys]
+        bars = ax.bar(x + (i - (len(names) - 1) / 2) * w, vals, w, label=n)
+        ax.bar_label(bars, fmt="%.3f", fontsize=7)
+    ax.set_xticks(x)
+    ax.set_xticklabels(keys)
+    ax.set(ylim=(0, 1.05), title=title)
+    ax.legend(fontsize=8)
     _finish(fig, save_path, show)
 
 
@@ -172,7 +215,8 @@ def plot_tuning_comparison(
 ) -> None:
     fig, (a, b) = plt.subplots(1, 2, figsize=(11, 4))
     for m, res in results_by_method.items():
-        scores = np.nan_to_num([r["score"] for r in res], nan=0.0)
+        raw = [r.get("score") for r in res]  # None for a failed trial
+        scores = np.nan_to_num(np.array(raw, dtype=float), nan=0.0)
         best = np.maximum.accumulate(scores)
         mins = np.cumsum([r["seconds"] for r in res]) / 60
         a.plot(range(1, len(res) + 1), best, marker="o", label=m)

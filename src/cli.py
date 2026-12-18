@@ -13,6 +13,7 @@ python -m src.cli gradcam --task classification --checkpoint checkpoints/X/best.
 python -m src.cli tune    --task classification [--model scratch|transfer] [--search configs/tuning/X.yaml] [--methods grid random]
 python -m src.cli benchmark --task caption [--model Salesforce/blip-image-captioning-base] [--prompt "this bird has"]
 python -m src.cli benchmark --task classification [--model openai/clip-vit-base-patch32]
+python -m src.cli figures [--out-dir outputs/figures]
 """
 
 from __future__ import annotations
@@ -99,6 +100,17 @@ def prepare_data(args) -> None:
         )
     )
     print(f"saved captions_train.json, captions_test.json, splits.json to {out}/")
+
+
+def figures(args) -> None:
+    from src.visualization.report_figures import make_report_figures
+
+    saved = make_report_figures(
+        args.checkpoints, args.eval_dir, args.tuning_dir, args.results_dir, args.out_dir
+    )
+    for p in saved:
+        print(f"  {p}")
+    print(f"{len(saved)} figures saved to {args.out_dir}/")
 
 
 @handler("train", "classification")
@@ -417,6 +429,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--val-fraction", type=float, default=0.15)
     sp.add_argument("--seed", type=int, default=42)
 
+    sp = sub.add_parser(
+        "figures",
+        help="training curves, confusion matrices, metric and tuning plots from saved runs",
+    )
+    sp.add_argument("--checkpoints", default="checkpoints", help="reads */history.json")
+    sp.add_argument("--eval-dir", default="outputs/eval", help="classification eval outputs")
+    sp.add_argument("--tuning-dir", default="outputs/tuning")
+    sp.add_argument("--results-dir", default="results", help="reads benchmark_cls_*.json")
+    sp.add_argument("--out-dir", default="outputs/figures")
+
     sp = with_task(sub.add_parser("train", help="train a model from a config"))
     sp.add_argument("--config", required=True)
     sp.add_argument(
@@ -510,6 +532,8 @@ def main(argv=None) -> None:
     args = parser.parse_args(argv)
     if args.command == "prepare-data":
         return prepare_data(args)
+    if args.command == "figures":
+        return figures(args)
     fn = HANDLERS[args.command].get(args.task)
     if fn is None:
         parser.error(f"'{args.command}' for task '{args.task}' is not implemented yet")
