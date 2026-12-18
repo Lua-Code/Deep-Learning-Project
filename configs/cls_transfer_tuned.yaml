@@ -1,0 +1,11 @@
+# Transfer ResNet-50 with the best parameters from random search
+# (outputs/tuning/transfer/best_params.json); everything else as in cls_transfer.yaml.
+# Final classifier: its encoder (backbone_best.pt) is the shared encoder for colorization and captioning.
+base: cls_transfer.yaml
+experiment: cls_transfer_tuned
+
+train:
+  lr: 0.000811
+  backbone_lr_mult: 1.0       # tuning found fine-tuning the backbone at the full learning rate works best
+  weight_decay: 0.000458
+  checkpoint_dir: checkpoints/cls_transfer_tuned

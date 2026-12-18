@@ -1,0 +1,16 @@
+{
+  "model": "gray",
+  "split": "test",
+  "n_images": 5794,
+  "zero_shot": true,
+  "metrics": {
+    "mae": 0.05845997968443797,
+    "psnr": 22.626015088401626,
+    "ssim": 0.9238203237457525
+  },
+  "chroma": {
+    "chroma_ratio_median": 0.0,
+    "washed_out_share": 1.0,
+    "n_colorful": 5293
+  }
+}

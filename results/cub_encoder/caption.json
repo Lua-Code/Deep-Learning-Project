@@ -5,11 +5,11 @@
   "beam_size": 3,
   "n_images": 5794,
   "metrics": {
-    "bleu1": 0.9221060482193825,
-    "bleu2": 0.8367674656819126,
-    "bleu3": 0.75136982356375,
-    "bleu4": 0.6717078043879657,
-    "rouge_l": 0.7510949364786977
+    "bleu1": 0.9235452539896284,
+    "bleu2": 0.8387627737398672,
+    "bleu3": 0.7536696793405865,
+    "bleu4": 0.6744247057975661,
+    "rouge_l": 0.7518193089669652
   },
   "metric_descriptions": {
     "bleu1": "Unigram precision with brevity penalty against all references; measures word-level overlap.",

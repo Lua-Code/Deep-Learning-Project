@@ -1,0 +1,185 @@
+\section{Evaluation}
+\label{sec:evaluation}
+% For every metric: what it is, what it measures, and what our score means.
+
+\subsection{Metrics}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\linewidth}{llX}
+\toprule
+Task & Metric & What it measures \\
+\midrule
+\multirow{4}{*}{Classification}
+ & Top-1 / top-5 accuracy & share of images whose true species is the first / among the first five predictions \\
+ & Macro precision, recall & per-class precision and recall, averaged so every species weighs the same \\
+ & Macro F1 & harmonic mean of precision and recall per class, averaged \\
+ & Confusion matrix & which species are mistaken for which \\
+\midrule
+\multirow{3}{*}{Colorization}
+ & PSNR (dB) & pixel fidelity, $10 \log_{10}(1/\mathrm{MSE})$ on RGB in [0, 1]; higher is better \\
+ & MAE & mean absolute RGB error in [0, 1]; lower is better \\
+ & SSIM~\cite{wang2004ssim} & structural similarity: local luminance, contrast and structure \\
+\midrule
+\multirow{2}{*}{Captioning}
+ & BLEU-1..4~\cite{papineni2002bleu} & n-gram precision against the ten references, with a brevity penalty \\
+ & ROUGE-L~\cite{lin2004rouge} & longest-common-subsequence F-score against the best-matching reference \\
+\bottomrule
+\end{tabularx}
+\caption{Evaluation metrics. All scores are on the official test split (5,794 images).}
+\label{tab:metrics}
+\end{table}
+Each metric has a weakness. Accuracy treats confusing two crow species the same as confusing a crow with a hummingbird. PSNR and MAE punish any color that differs from the photo,
+even a believable one. SSIM is high for every colorizer because the structure comes from the input. BLEU and ROUGE-L reward using the dataset's wording, not describing the bird correctly.
+
+\subsection{Classification}
+\begin{table}[H]
+\centering
+\begin{tabular}{lccccc}
+\toprule
+Model & Top-1 & Top-5 & Precision & Recall & F1 \\
+\midrule
+Scratch CNN, baseline        & 0.538 & 0.772 & 0.541 & 0.540 & 0.533 \\
+Scratch CNN, tuned           & 0.523 & 0.764 & 0.526 & 0.525 & 0.518 \\
+ResNet-50 transfer, baseline & 0.780 & 0.945 & 0.787 & 0.782 & 0.780 \\
+ResNet-50 transfer, tuned    & \textbf{0.825} & \textbf{0.954} & \textbf{0.829} & \textbf{0.826} & \textbf{0.825} \\
+\bottomrule
+\end{tabular}
+\caption{Classification, test set. Precision, recall and F1 are macro-averaged.}
+\label{tab:cls_full}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}{0.49\linewidth}\includegraphics[width=\linewidth]{classification/confusion_cls_scratch_test}\caption{Scratch CNN (baseline).}\end{subfigure}
+\hfill
+\begin{subfigure}{0.49\linewidth}\includegraphics[width=\linewidth]{classification/confusion_cls_transfer_tuned_test}\caption{Transfer ResNet-50 (tuned).}\end{subfigure}
+\caption{Row-normalized confusion matrices. Classes are ordered by family, so the bright blocks next to the diagonal are confusions between related species.}
+\label{fig:confusion}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X}
+\toprule
+ & Transfer ResNet-50 (tuned) & Scratch CNN (baseline) \\
+\midrule
+Hardest classes (F1) &
+  American Crow (0.28), Common Tern (0.39), Fish Crow (0.45), California Gull (0.46) &
+  Least Flycatcher (0.07), Fish Crow (0.10), Boat-tailed Grackle (0.17), Long-tailed Jaeger (0.17) \\
+\midrule
+Most confused (true $\rightarrow$ predicted, images) &
+  Elegant $\rightarrow$ Caspian Tern (10);
+  Long-tailed $\rightarrow$ Pomarine Jaeger (9);
+  Chuck-will's-widow $\rightarrow$ Whip-poor-will (9);
+  Great Grey $\rightarrow$ Loggerhead Shrike (9) &
+  Long-tailed $\rightarrow$ Pomarine Jaeger (10);
+  Boat-tailed Grackle $\rightarrow$ Brewer Blackbird (9);
+  American Crow $\rightarrow$ Fish Crow (8) \\
+\bottomrule
+\end{tabularx}
+\caption{Where the classifiers fail (\code{outputs/eval/*/per\_class.csv}, \code{confusion.npy}).}
+\label{tab:cls_errors}
+\end{table}
+The errors are mostly between species that look almost the same: crows, terns, jaegers and shrikes. Bird guides separate several of these by size, voice or details that are hard to see at 224\,px.
+Precision and recall are nearly equal because the classes are balanced.
+
+The classifier's confidence is informative: it averages 0.70 on correct predictions and 0.36 on wrong ones. Only 18 of the 1,015 errors have a confidence above 0.9,
+and some of those look like labeling errors in the dataset (Section~\ref{sec:explainability}).
+
+\subsection{Colorization}
+\begin{table}[H]
+\centering
+\small
+\fitwidth{\begin{tabular}{llccccc}
+\toprule
+Encoder weights & Encoder in training & PSNR $\uparrow$ & MAE $\downarrow$ & SSIM $\uparrow$ & Chroma ratio $\uparrow$ & Washed-out $\downarrow$ \\
+\midrule
+\textbf{Task 1, tuned} & \textbf{frozen 3 ep., then fine-tuned} & 24.39 & 0.0445 & \textbf{0.930} & 0.73 & 21.8\% \\
+Task 1, tuned         & frozen                         & 24.23 & 0.0452 & 0.928 & 0.73 & 21.7\% \\
+\midrule
+Task 1, baseline      & frozen 3 ep., then fine-tuned  & 24.35 & 0.0446 & \textbf{0.930} & \textbf{0.74} & 21.3\% \\
+Task 1, baseline      & frozen                         & 24.23 & 0.0450 & 0.928 & 0.73 & 21.8\% \\
+\midrule
+ImageNet only         & frozen 3 ep., then fine-tuned  & \textbf{24.40} & \textbf{0.0443} & \textbf{0.930} & 0.72 & 22.0\% \\
+ImageNet only         & frozen                         & 24.32 & 0.0445 & 0.929 & \textbf{0.74} & \textbf{18.9\%} \\
+\bottomrule
+\end{tabular}}
+\caption{Colorization, test set. ``Tuned'' and ``baseline'' name the Task 1 classifier the encoder came from. Chroma ratio: median of predicted / true mean ab saturation per image (near-gray images excluded).
+Washed-out: share of images with a ratio below 0.5. The final model's name is in bold, as is the best score per column.}
+\label{tab:color}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{colorization/finetuned_grid}
+\caption{Final colorizer on test images: grayscale input, prediction, ground truth.}
+\label{fig:color_grid}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{colorization/finetuned_worst}
+\caption{The six test images with the highest MAE.}
+\label{fig:color_worst}
+\end{figure}
+All six runs are within 0.2\,dB of each other. An SSIM of 0.93 with a PSNR near 24\,dB means the structure is preserved, since it comes from the L input,
+and the remaining error is in the colors. For the final model, fine-tuning the encoder is worth 0.15\,dB over keeping it frozen.
+Its gap to the ImageNet-only run is 0.01\,dB, and it has the lower MAE on 49.5\% of the images, so we count that as a tie.
+All models under-saturate, with a median chroma ratio of about 0.73.
+
+The worst cases in Figure~\ref{fig:color_worst} mostly have a strongly colored background (orange, bright yellow-green or saturated blue).
+Grayscale gives no hint of these colors, so the model paints a more common or muted one. The result often looks plausible but gets a high error.
+
+\subsection{Captioning}
+\begin{table}[H]
+\centering
+\fitwidth{\begin{tabular}{lcccccc}
+\toprule
+Frozen encoder & BLEU-1 & BLEU-2 & BLEU-3 & BLEU-4 & ROUGE-L & Distinct captions \\
+\midrule
+\textbf{Task 1, tuned} & \textbf{0.924} & \textbf{0.839} & \textbf{0.754} & \textbf{0.674} & \textbf{0.752} & \textbf{217} \\
+Task 1, baseline      & 0.922 & 0.837 & 0.751 & 0.672 & 0.751 & 197 \\
+ImageNet only         & 0.923 & 0.834 & 0.745 & 0.662 & 0.747 & 177 \\
+\bottomrule
+\end{tabular}}
+\caption{Captioning, test set, beam size 3, corpus BLEU against all ten references per image.}
+\label{tab:caption}
+\end{table}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\linewidth}{rl>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X}
+\toprule
+Image & BLEU-4 & Generated caption & One of the ten references \\
+\midrule
+5781 & 1.00 & this bird has wings that are black and has a yellow belly & (identical) \\
+5772 & 1.00 & this bird has wings that are brown and has a yellow belly & (identical) \\
+5746 & 0.03 & this bird has wings that are brown and has a rotund belly & very round brown bird with gray striped belly short wings and straight small brown beak \\
+5226 & 0.06 & this bird has wings that are brown and has a white belly & the bird has a striped crown green back and yellow belly \\
+3882 & 0.06 & this bird is black with red and has a very short beak & this small bird has a black back and orange under belly \\
+\bottomrule
+\end{tabularx}
+\caption{High- and low-scoring captions by sentence BLEU-4 (\code{results/cub\_encoder/caption\_predictions.json}).}
+\label{tab:caption_examples}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}{0.49\linewidth}\includegraphics[width=\linewidth]{caption/attention_best_5781}\caption{Image 5781, BLEU-4 1.00.}\end{subfigure}
+\hfill
+\begin{subfigure}{0.49\linewidth}\includegraphics[width=\linewidth]{caption/attention_worst_5226}\caption{Image 5226, BLEU-4 0.06.}\end{subfigure}
+\caption{Attention per generated word. Also available: \code{attention\_best\_5772.jpg}, \code{attention\_worst\_3882.jpg}.}
+\label{fig:attention}
+\end{figure}
+Scores are high partly because CUB captions follow a few templates, and ten references give a generic caption many chances to match.
+The three most common captions cover 44\% of all predictions. The Task 1 encoder adds 1.2 BLEU-4 points over ImageNet weights, of which tuning contributes 0.3.
+
+Low BLEU has two different causes in Table~\ref{tab:caption_examples}. For image 5746 the caption agrees with the reference (a round brown bird) but uses other words.
+For image 5226 the caption is wrong: the reference describes a green back and yellow belly, and the model falls back on a generic brown-and-white caption.
+
+Captions are only slightly worse when the classifier fails. The mean sentence BLEU-4 is 0.604 on the images it gets wrong and 0.628 on the others.
+Naming the species and describing the colors are partly separate problems.

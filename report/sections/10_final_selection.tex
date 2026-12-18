@@ -1,0 +1,46 @@
+\section{Final model selection}
+\label{sec:final}
+
+All three tasks share one encoder: the tuned ResNet-50, fine-tuned on CUB in Task 1.
+Within each run, the checkpoint was chosen on the validation set. We also evaluated several model variants on the test set to compare them in this report,
+so the test set was not used only once. The validation scores support the same choice of classifier (Table~\ref{tab:cls_main}), and the final colorizer
+and captioner also have a lower validation loss than their ImageNet-only counterparts.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\linewidth}{l>{\raggedright\arraybackslash}p{4.6cm}>{\raggedright\arraybackslash}X}
+\toprule
+Task & Final model & Why \\
+\midrule
+Classification & ResNet-50, transfer (tuned, \code{cls\_transfer\_tuned}) &
+  Top-1 0.825: +4.5 points over the untuned transfer model and +29 over the scratch CNN. ImageNet pretraining provides features that 25--30 images per class cannot teach. \\
+Colorization & U-Net on the Task 1 encoder, frozen 3 epochs then fine-tuned (\code{colorization}) &
+  Best PSNR and MAE of the four Task 1 encoder runs; uses the shared encoder as the project requires. It ties with the ImageNet-only baseline (0.01\,dB behind). \\
+Captioning & Attention LSTM on the frozen Task 1 encoder (\code{caption}) &
+  Best on BLEU-1..4 and ROUGE-L, the most varied captions of the three encoders, and attention maps that explain each word. \\
+\bottomrule
+\end{tabularx}
+\caption{Final models. Checkpoints: Google Drive link on the title page, folder names as in the table.}
+\label{tab:final}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\begin{minipage}[c]{0.3\linewidth}\centering\includegraphics[width=\linewidth,height=4cm,keepaspectratio]{final/input}\\ \small Input\end{minipage}\hfill
+\begin{minipage}[c]{0.25\linewidth}\centering\includegraphics[width=\linewidth]{final/gray}\\ \small Grayscale\end{minipage}\hfill
+\begin{minipage}[c]{0.25\linewidth}\centering\includegraphics[width=\linewidth]{final/color}\\ \small Colorized\end{minipage}
+
+\vspace{3mm}
+\small
+\begin{tabular}{ll}
+\toprule
+True species & Myrtle Warbler \\
+Top-5 & Myrtle Warbler 84.1\%, Chestnut-sided Warbler 0.8\%, Blue-headed Vireo 0.8\%, \\
+      & Black-and-white Warbler 0.6\%, Least Flycatcher 0.5\% \\
+Caption & this bird has wings that are black and has a white belly \\
+\bottomrule
+\end{tabular}
+\caption{The final system on one randomly drawn test image (\code{python -m src.cli predict --task all}). The species is correct, but the colorizer misses the yellow patch.}
+\label{fig:endtoend}
+\end{figure}

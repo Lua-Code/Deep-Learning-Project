@@ -4,11 +4,14 @@ CLI:
     python -m src.cli benchmark --task caption [--model Salesforce/blip-image-captioning-base]
         [--prompt "this bird has"] [--beam-size 3] [--batch-size 32] [--out-dir results]
     python -m src.cli benchmark --task classification [--model openai/clip-vit-base-patch32]
+    python -m src.cli benchmark --task colorization [--model eccv16|siggraph17|gray]
 
 caption:        zero-shot BLIP captions for every test image, scored with the same cleaning,
                 references (all 10 per image) and corpus BLEU / ROUGE-L as `eval --task caption`.
 classification: zero-shot CLIP over the 200 species names, scored with the same
                 top-1 / top-5 / macro-F1 as `eval --task classification`.
+colorization:   pretrained colorizers of Zhang et al. (and an all-gray floor), scored with the same
+                images, crops and PSNR / MAE / SSIM as `eval --task colorization`.
 
 Writes results/benchmark_<task>_<tag>.json (+ per-image predictions). Nothing is trained
 or tuned on CUB, so these are zero-shot baselines.
@@ -24,6 +27,8 @@ import numpy as np
 import torch
 
 CLIP_TEMPLATE = "a photo of a {}, a type of bird."
+MIN_TRUE_CHROMA = 0.05      # images below this are nearly gray, so their chroma ratio means little
+WASHED_OUT_RATIO = 0.5
 
 
 def _iter_batches(hf, batch_size: int):
@@ -168,5 +173,55 @@ def run_cls_benchmark(args) -> dict:
     summary_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
     np.savez(out / f"benchmark_cls_{tag}_predictions.npz", y_true=y_true, top5=top5)
     print(json.dumps(metrics, indent=2))
+    print(f"saved {summary_path}")
+    return summary
+
+
+def chroma_summary(rows: Sequence[dict]) -> dict[str, float]:
+    """Median predicted / true saturation and share of washed-out images (near-gray images excluded)."""
+    ratios = np.array([r["pred_chroma"] / r["true_chroma"] for r in rows if r["true_chroma"] >= MIN_TRUE_CHROMA])
+    if not len(ratios):
+        raise ValueError("no image is colorful enough to compute a chroma ratio")
+    return {
+        "chroma_ratio_median": float(np.median(ratios)),
+        "washed_out_share": float((ratios < WASHED_OUT_RATIO).mean()),
+        "n_colorful": int(len(ratios)),
+    }
+
+
+def run_color_benchmark(args) -> dict:
+    from src.config import load_config
+    from src.data.colorization_dataset import build_color_datasets
+    from src.data.cub_dataset import make_loader
+    from src.evaluation.color_eval import evaluate_color_loader
+    from src.models.zhang_colorizers import build_benchmark_colorizer
+
+    model = build_benchmark_colorizer(args.model)
+    data, device, out = _setup(args)
+    d = load_config("configs/colorization.yaml").data
+    dataset = build_color_datasets(data, d)["test"]
+    loader = make_loader(dataset, args.batch_size, shuffle=False, num_workers=d.num_workers)
+    tag = _tag(args)
+    fig_dir = out / "figures"
+    print(f"Colorizing {len(dataset)} test images with {args.model}")
+    metrics, rows = evaluate_color_loader(
+        model.to(device),
+        loader,
+        device,
+        figure_path=fig_dir / f"benchmark_color_{tag}_grid.png",
+        worst_figure_path=fig_dir / f"benchmark_color_{tag}_worst_grid.png",
+    )
+    summary = {
+        "model": args.model,
+        "split": "test",
+        "n_images": len(rows),
+        "zero_shot": True,
+        "metrics": metrics,
+        "chroma": chroma_summary(rows),
+    }
+    summary_path = out / f"benchmark_color_{tag}.json"
+    summary_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    (out / f"benchmark_color_{tag}_per_image.json").write_text(json.dumps(rows, indent=2), encoding="utf-8")
+    print(json.dumps({k: summary[k] for k in ("metrics", "chroma")}, indent=2))
     print(f"saved {summary_path}")
     return summary

@@ -1,0 +1,38 @@
+\section{Failures and limitations}
+\label{sec:failures}
+% Graded on honesty: what did not work, why you think so, and what you would try next.
+
+\subsection{What did not work}
+\begin{itemize}
+\item \textbf{First colorization and captioning runs ignored the Task 1 encoder.} They loaded ImageNet weights directly
+      (\code{backbone\_checkpoint: null}), so Task 1 did not carry into Tasks 2 and 3 as the project intends. We retrained both on the
+      Task 1 encoder and kept the first runs as baselines (Tables~\ref{tab:color} and~\ref{tab:caption}).
+\item \textbf{The CUB encoder did not improve colorization.} It ties with ImageNet-only weights when fine-tuned and is 0.09\,dB behind when frozen.
+      A possible reason is that species training teaches invariance to lighting and color changes, which a colorizer needs to notice. We did not test this.
+\item \textbf{Our first ``scratch'' tuning did not tune the scratch CNN.} The search config inherited from the transfer config, so all 24 trials
+      trained a pretrained ResNet-50. We found the mistake late, kept those trials as the ``transfer, first'' search (Section~\ref{sec:tuning}),
+      fixed the config and ran the scratch search again.
+\item \textbf{Tuning did not improve the scratch CNN.} The best settings from 6-epoch trials reached 0.523 over the full schedule, below the 0.538 baseline
+      (Section~\ref{sec:experiments}). Most of each trial was warm-up.
+\item \textbf{Our first scratch retraining used the wrong settings.} Because of the search mistake above, we first retrained the scratch CNN with settings that had won on the ResNet-50.
+      It reached 0.519 and was replaced by the run we report.
+\item \textbf{Colorization metrics looked better than they are.} Only after adding an all-gray baseline did we see that predicting no color already scores 22.63\,dB, 1.76\,dB below our model (Section~\ref{sec:benchmarking}).
+\end{itemize}
+
+\subsection{Limitations}
+\begin{itemize}
+\item \textbf{Resolution.} 224\,px input loses fine details; published fine-grained results use 448\,px (Table~\ref{tab:bench_cls}).
+\item \textbf{Desaturated colors.} A regression loss on ab averages plausible colors toward gray (median chroma ratio about 0.73).
+\item \textbf{Template captions.} 217 distinct captions on 5,794 test images; the three most common cover 44\% of predictions.
+      High BLEU partly reflects the dataset's limited phrasing.
+\item \textbf{Single seed.} Every result is one run with seed 42, so differences of a few tenths of a dB or BLEU point are within noise.
+\item \textbf{Short tuning trials.} 6 epochs per trial; the ranking of configurations may change over a full schedule.
+\end{itemize}
+
+\subsection{What we would try next}
+\begin{itemize}
+\item \textbf{Classification:} train at 448\,px, the input size of the published models we compare with.
+\item \textbf{Colorization:} predict a distribution over color bins~\cite{zhang2016colorful} or add an adversarial loss, to get less muted colors.
+\item \textbf{Captioning:} fine-tune the encoder together with the decoder, try a Transformer decoder, and use sampling or a diversity penalty for more varied captions.
+\item \textbf{Method:} repeat the main runs with several seeds and report the spread, use longer tuning trials, and try a Bayesian search such as Optuna.
+\end{itemize}

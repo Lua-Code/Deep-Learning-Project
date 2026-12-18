@@ -14,7 +14,7 @@ model:
   encoder:                        # frozen during captioning
     name: resnet50
     pretrained: false             # weights come from backbone_checkpoint below
-    backbone_checkpoint: checkpoints/cls_transfer_resnet50/backbone_best.pt   # Task 1 encoder (ResNet-50 fine-tuned on CUB)
+    backbone_checkpoint: checkpoints/cls_transfer_tuned/backbone_best.pt   # Task 1 encoder (tuned ResNet-50 fine-tuned on CUB)
   decoder:
     embed_size: 256
     hidden_size: 512

@@ -1,0 +1,66 @@
+\section{Explainability}
+\label{sec:explainability}
+
+\subsection{Grad-CAM}
+Grad-CAM~\cite{selvaraju2017gradcam} weights the last convolutional feature maps by the gradient of the predicted class score,
+averaged over each map, and keeps the positive part. The result shows which image regions pushed the model towards its prediction.
+Our implementation is in \code{src/visualization/gradcam.py}; \code{python -m src.cli gradcam} draws 8 random correct predictions and the 8 wrong ones with the highest confidence.
+For class $c$ with score $y^c$ and the encoder's last feature maps $A^k$ (the input to global average pooling, 7$\times$7):
+\[
+\alpha_k^c = \frac{1}{Z}\sum_{i,j} \frac{\partial y^c}{\partial A^k_{ij}}, \qquad
+L^c = \mathrm{ReLU}\Big(\sum_k \alpha_k^c A^k\Big),
+\]
+then $L^c$ is upsampled bilinearly to 224$\times$224 and divided by its maximum. Hooking the pooling input makes the same code work for any encoder.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{gradcam/transfer_correct}
+\caption{Tuned transfer ResNet-50: correct test predictions.}
+\label{fig:cam_transfer_correct}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{gradcam/transfer_wrong}
+\caption{Tuned transfer ResNet-50: wrong test predictions.}
+\label{fig:cam_transfer_wrong}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{gradcam/scratch_correct}
+\caption{Baseline scratch CNN: correct test predictions.}
+\label{fig:cam_scratch_correct}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{gradcam/scratch_wrong}
+\caption{Baseline scratch CNN: wrong test predictions.}
+\label{fig:cam_scratch_wrong}
+\end{figure}
+
+\subsection{Analysis}
+\textbf{Transfer model, correct predictions.} The heat is usually concentrated on a small part of the bird: the head of the Nashville Warbler and the Cardinal, the neck of the Western Gull, the breast of the Vesper Sparrow.
+There are exceptions. For the American Pipit the heat is in the background corners, and the confidence is low (0.42). For the Rose-breasted Grosbeak the map shows no visible heat, although the prediction is right.
+
+\textbf{Transfer model, confident errors.} In most cases the model looks at the bird and confuses two similar species. It focuses on the orange beak of the Elegant Tern, which it calls a Caspian Tern,
+its most frequent confusion (Table~\ref{tab:cls_errors}). Two errors look different. For the Fish Crow the heat is on the legs and the grass, and for the Black Tern it is on the sky next to the head.
+
+\textbf{Some ``errors'' look like wrong labels.} The image labeled Chipping Sparrow shows a bright blue bird with an orange breast, and both the transfer and the scratch model call it a Lazuli Bunting with high confidence.
+The House Wren image shows the strong white eyebrow of a Carolina Wren, which is what the model predicts. We are not bird experts, so this is an observation and not a correction.
+Because we show the most confident errors, such cases are more common here than in the test set as a whole.
+
+\textbf{Scratch model.} Its heatmaps are broader and cover more of the surroundings. For the Pine Grosbeak much of the heat is on a tree trunk, for the Ring-billed Gull it is on the water, and both predictions are still correct.
+For the misclassified Hooded Merganser the strongest heat is on the water, and for the Rufous Hummingbird it extends to the red flowers.
+This suggests that the scratch model relies more on the background than the transfer model does. It is based on 16 images per model, so it is an impression and not a measurement.
+
+\subsection{Caption attention}
+The captioner's attention weights give a second, built-in explanation: for every generated word we can see which of the 49 regions it used
+(Figure~\ref{fig:attention}).
+In image 5781, ``wings'', ``black'' and ``yellow'' attend to the bird's body, while ``belly'' and most function words attend largely to the background.
+The maps therefore locate the bird for some descriptive words, but they do not reliably point to the part that is named.
+The other figures show the same pattern. In image 5772, ``wings'', ``brown'' and ``yellow'' are on the bird and ``belly'' is on the background.
+In image 3882, ``black'' and ``red'' are on the body and ``beak'' is correctly on the head, but ``short'' is on the background.
+
+One possible reason is the attention penalty from Section~\ref{sec:models}. It pushes the model to look at every region at some point, so it can spend words that need no image information on the background.
