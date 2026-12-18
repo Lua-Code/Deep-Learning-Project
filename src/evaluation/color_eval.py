@@ -97,16 +97,16 @@ def evaluate_color_loader(
 def run_color_eval(args) -> dict:
     """CLI handler: load config, official test/val split, checkpoint, metrics, outputs."""
     from src.cli import _cfg_for_checkpoint, _device
-    from src.data.colorization_dataset import load_color_data, build_color_datasets, make_color_loader
+    from src.data.colorization_dataset import build_color_datasets
+    from src.data.cub_dataset import load_cub, make_loader
     from src.models.colorizer import load_colorizer
     from src.utils.logging import make_tracker
 
     cfg, device = _cfg_for_checkpoint(args), _device()
     d = cfg.data
-    data = load_color_data(d.cache_dir, d.val_fraction, cfg.seed,
-                           d.get("processed_dir", "data/processed"), with_test=(args.split == "test"))
+    data = load_cub(d.cache_dir, d.val_fraction, cfg.seed)   # same split as training
     dataset = build_color_datasets(data, d)[args.split]
-    loader = make_color_loader(dataset, d.batch_size, shuffle=False, num_workers=d.num_workers)
+    loader = make_loader(dataset, d.batch_size, shuffle=False, num_workers=d.num_workers)
     model = load_colorizer(cfg, args.checkpoint, device=device)
     results_dir = Path(args.out_dir or "results")
     results_dir.mkdir(parents=True, exist_ok=True)

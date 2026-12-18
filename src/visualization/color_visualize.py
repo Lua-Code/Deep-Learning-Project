@@ -34,7 +34,9 @@ def save_colorization_grid(
         raise ValueError("At least one image is required")
     # Set neutral ab=0 to show grayscale input in the same color space as predictions.
     gray = lab_norm_to_rgb(L.float(), torch.zeros_like(L).expand(-1, 2, -1, -1))
-    fig, axes = plt.subplots(n, 3, figsize=(11, 3.5 * n), squeeze=False)
+    # constrained layout reserves space for the suptitle; tight_layout() ignores it,
+    # so the figure title would be drawn over the column titles.
+    fig, axes = plt.subplots(n, 3, figsize=(11, 3.5 * n), squeeze=False, layout="constrained")
     for i in range(n):
         images = (gray[i], pred_rgb[i], target_rgb[i])
         for j, (im, label) in enumerate(zip(images, ("Grayscale input", "Predicted RGB", "Ground truth"))):
@@ -43,8 +45,7 @@ def save_colorization_grid(
             if i == 0:
                 axes[i, j].set_title(label)
             axes[i, j].axis("off")
-    fig.suptitle(title)
-    fig.tight_layout()
+    fig.suptitle(title, fontsize=14)
     path = Path(output)
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, bbox_inches="tight", dpi=140)

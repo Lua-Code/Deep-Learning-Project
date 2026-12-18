@@ -1,0 +1,15 @@
+{
+  "model": "openai/clip-vit-base-patch32",
+  "split": "test",
+  "n_images": 5794,
+  "prompt_template": "a photo of a {}, a type of bird.",
+  "zero_shot": true,
+  "metrics": {
+    "accuracy": 0.5289955125992406,
+    "precision_macro": 0.5420681581292661,
+    "recall_macro": 0.5272368067686658,
+    "f1_macro": 0.5055923588373485,
+    "f1_weighted": 0.5089354562556333,
+    "top5_accuracy": 0.8377632033137729
+  }
+}
